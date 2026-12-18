@@ -304,6 +304,34 @@ The grounding rules of the system prompt are fixed: answer only from `SOURCES`, 
 
 `expect` is `answer`, `refusal` or `greeting`. Questions that expect an answer need `keyFacts`; a fact counts when its normalized text appears in the answer.
 
+## Retrieval, citations, and quantization upgrades
+
+- **Pluggable `Retriever` interface:** zero-dependency BM25 (`createBm25Retriever`) remains the default, and any custom `Retriever` (such as an Orama hybrid or vector store adapter) can be passed to `prepareTurn`, `runLocalAnswer`, `useLocalQa`, or `local-rag-bridge prepare --retriever <module.mjs>` while keeping browser/trainer prompt parity.
+- **Static-embedding hybrid retrieval:** `createHybridRetriever` fuses BM25 with lightweight static token embeddings (`parseStaticEmbeddings`, `embedText`, `cosineSimilarity`) using RRF or weighted fusion, plus `minCosineScore` / `minHybridScore` thresholds so out-of-domain queries abstain before calling the LLM. Pass `--embeddings <static-embeddings.json>` (or set `retriever.hybrid.embeddingsPath`) to keep `local-rag-bridge` and Python evaluation in sync.
+- **Passage citations and structured abstention:** set `prompt.citationStyle` to `"passage"` or `"both"` to emit `passageId` indices (`[1]`, `[2]`) in `SOURCES`, validate/strip out-of-range numeric citations via `filterUngroundedCitations`, generate matching extractive training targets, and check abstention consistently via `isStructuredAbstention`.
+- **Automatic quantization selection:** set `dtype: "auto"` (and optional `variants: { q4, q4f16 }`) in `small-model.json` or `WorkerModel`. `probeLocalBackend` and `selectQuantization` pick `q4f16` on desktop WebGPU with `shader-f16` and fall back to lighter `q4` on WASM, mobile, or low-memory devices while still honoring explicit overrides.
+- **Evaluated-answer checkpoint selection, faithfulness breakdown, and optional LLM judge:** evaluation reports break down `faithful`, `unsupported`, and `non_answer` across `answered` vs `refused` slices. Use `local-rag-ft train --select-best-checkpoint` to pick the best intermediate checkpoint by evaluated answers instead of validation loss, and `local-rag-ft eval --llm-judge` (with `LOCAL_RAG_JUDGE_URL` / `LOCAL_RAG_JUDGE_API_KEY` / `LOCAL_RAG_JUDGE_MODEL`) for optional dev-only judging alongside the deterministic CI gate.
+
+### Running a baseline benchmark
+
+Compare your fine-tuned model against the base model, `occ-ai/OCC-RAG-0.6B-ONNX` (MIT), or any Hugging Face/ONNX model on the same prepared prompts:
+
+```bash
+local-rag-ft benchmark \
+  --config rag-chat.config.json \
+  --manifest small-model.json \
+  --corpus corpus.json \
+  --eval-questions eval-questions.json \
+  --baseline-preset occ-rag-0.6b-onnx
+```
+
+This writes `benchmark-report.json` and `benchmark-report.md` under `--workdir` with side-by-side deltas across `answered` and `refused` slices.
+
+## Prior art
+
+- [bartdegoede/small-rag-finetune](https://github.com/bartdegoede/small-rag-finetune): LoRA fine-tuning of small models for browser RAG with ONNX `q4f16` export, static-embedding retrieval (`potion-base-8M`), and evaluated-answer checkpoint selection.
+- [occ-ai/OCC-RAG-0.6B-ONNX](https://huggingface.co/occ-ai/OCC-RAG-0.6B-ONNX): MIT-licensed 0.6B ONNX model trained for grounded RAG with explicit passage citations and abstention, supported here as a baseline preset.
+
 ## Repository layout
 
 ```text

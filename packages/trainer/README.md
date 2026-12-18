@@ -55,3 +55,11 @@ Each example holds the production system prompt (rendered by the bridge), a few 
 ## Tests
 
 `tests/` covers config, dataset, bridge (a scripted bridge and the real built `dist/cli/bridge.js`), score, gate (many question counts), q4f16, export backend selection and command construction, evaluation, the pipeline, publish, the CLI, bump, and the portfolio adapter example. The tests marked `bridge` need `packages/runtime/dist`; they build it when `node_modules` exists there, and `LOCAL_RAG_REQUIRE_BRIDGE=1` turns a missing build into a failure.
+
+## Faithfulness breakdown, checkpoint selection, LLM judge & benchmarks
+
+- **Faithfulness breakdown:** `evaluate.py` reports `breakdown` (`answered`, `refused`, `overall` counts of `faithful`, `unsupported`, and `non_answer`) alongside all existing gate fields.
+- **Evaluated-answer checkpoint selection:** pass `--select-best-checkpoint` to `local-rag-ft train` (or set `trainer.lora.selectCheckpointByEval: true`) to evaluate saved `checkpoint-*` directories and merge the top-ranked checkpoint on faithfulness and abstention rather than lowest loss.
+- **Optional dev-only LLM judge:** pass `--llm-judge` to `local-rag-ft eval` with `LOCAL_RAG_JUDGE_URL`, `LOCAL_RAG_JUDGE_API_KEY`, and `LOCAL_RAG_JUDGE_MODEL`. Disabled by default; the deterministic CI gate is unchanged.
+- **Baseline benchmark:** run `local-rag-ft benchmark --baseline-preset occ-rag-0.6b-onnx` (or `--baseline-model <id-or-path>`) to compare a baseline against the fine-tuned model and write `benchmark-report.json` and `benchmark-report.md`.
+- **Hybrid bridge & passage citations:** `Bridge.from_project` automatically forwards `retriever.hybrid.embeddingsPath` via `--embeddings`, and `Rubric.from_project` / `dataset.py` honor `prompt.citationStyle` (`markdown`, `passage`, or `both`).

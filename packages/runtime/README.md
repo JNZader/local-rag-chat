@@ -66,3 +66,10 @@ const local = useLocalQa({ chat: config, model: { id, revision }, loadChunks, pa
 ## Tests
 
 `test/` covers the core modules, browser modules (with fake workers and a fake Transformers.js), the React hook in a happy-dom environment, the bridge commands in-process, and the compiled `dist/cli/bridge.js` through `child_process`. The compiled-CLI test builds `dist` first when it is missing.
+
+## Pluggable retrieval, hybrid embeddings, citations & auto quantization
+
+- **Pluggable `Retriever`:** pass a custom `Retriever` to `prepareTurn`, `runLocalAnswer`, `useLocalQa`, `prepareCommand`, or `local-rag-bridge prepare --retriever <module.mjs>`. Built-in BM25 is available via `createBm25Retriever` / `createRetriever`.
+- **Hybrid BM25 + static embeddings:** `createHybridRetriever(config, parseStaticEmbeddings(json), options)` combines BM25 with static token-vector cosine similarity (RRF or weighted fusion) and `minCosineScore` / `minHybridScore` abstention thresholds. Pass `--embeddings <path>` to `local-rag-bridge prepare` for trainer parity.
+- **Passage citations:** enable `prompt.citationStyle: 'passage' | 'both'` to attach `passageId` to `SOURCES`, filter out-of-range `[N]` citations with `filterUngroundedCitations`, and check abstention with `isStructuredAbstention`.
+- **Auto quantization:** `selectQuantization` and `probeLocalBackend` choose `q4f16` on desktop WebGPU (`shader-f16`) and `q4` on WASM, mobile, or low-memory devices when `dtype: 'auto'` is set, with explicit overrides still supported.
