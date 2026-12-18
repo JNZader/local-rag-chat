@@ -1,0 +1,251 @@
+name: Retrain (reusable)
+
+# Call this from a consumer repository. It runs the local-rag-ft pipeline on a
+# self-hosted GPU runner, publishes the model when the gate passes, and opens a
+# pull request that updates the consumer's small-model manifest.
+#
+# Caller example:
+#
+#   jobs:
+#     retrain:
+#       permissions:
+#         contents: write
+#         pull-requests: write
+#       uses: JNZader/local-rag-chat/.github/workflows/retrain-reusable.yml@main
+#       with:
+#         corpus_command: npm run build:corpus
+#         hf_repo: your-user/your-chat-model-ONNX
+#       secrets:
+#         HF_TOKEN: ${{ secrets.HF_TOKEN }}
+
+on:
+  workflow_call:
+    inputs:
+      corpus_command:
+        description: Shell command, run from the consumer repo root, that writes the corpus file (see corpus_path).
+        type: string
+        required: true
+      config_path:
+        type: string
+        default: rag-chat.config.json
+      eval_questions_path:
+        type: string
+        default: eval-questions.json
+      manifest_path:
+        description: small-model.json to read and, after a publish, bump.
+        type: string
+        default: small-model.json
+      corpus_path:
+        description: Where corpus_command writes the corpus.
+        type: string
+        default: corpus.json
+      hf_repo:
+        description: Hugging Face repo to publish to. Empty uses the id in the manifest.
+        type: string
+        default: ''
+      min_useful:
+        description: Absolute useful-score floor. Empty uses trainer.gate in the config.
+        type: string
+        default: ''
+      gpu_lock_path:
+        description: File locked with flock so repositories sharing one GPU run one at a time.
+        type: string
+        default: /tmp/gpu-retrain.lock
+      gpu_lock_timeout_minutes:
+        description: How long to wait for the GPU lock before failing.
+        type: number
+        default: 240
+      runner_labels:
+        description: JSON array of runner labels.
+        type: string
+        default: '["self-hosted","linux","gpu"]'
+      workdir:
+        description: Directory for datasets, models and the eval report.
+        type: string
+        default: artifacts
+      python_extras:
+        description: Space-separated trainer extras to install.
+        type: string
+        default: train publish export
+      toolkit_repository:
+        description: Repository that holds local-rag-chat.
+        type: string
+        default: JNZader/local-rag-chat
+      toolkit_ref:
+        description: Branch, tag or commit of local-rag-chat to run.
+        type: string
+        default: main
+      node_version:
+        type: string
+        default: '22'
+      python_version:
+        type: string
+        default: '3.12'
+      base_branch:
+        description: Branch the bump pull request targets.
+        type: string
+        default: main
+      timeout_minutes:
+        type: number
+        default: 360
+      commit_author_name:
+        type: string
+        default: Javier Zader
+      commit_author_email:
+        type: string
+        default: 127463636+JNZader@users.noreply.github.com
+    secrets:
+      HF_TOKEN:
+        description: Hugging Face token with write access to hf_repo.
+        required: true
+
+concurrency:
+  group: retrain-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TOOLKIT_DIR: ${{ github.workspace }}/.local-rag-chat
+      CONFIG_PATH: ${{ inputs.config_path }}
+      EVAL_QUESTIONS_PATH: ${{ inputs.eval_questions_path }}
+      MANIFEST_PATH: ${{ inputs.manifest_path }}
+      CORPUS_PATH: ${{ inputs.corpus_path }}
+      WORKDIR: ${{ inputs.workdir }}
+      FT_REPO: ${{ inputs.hf_repo }}
+      FT_MIN_USEFUL: ${{ inputs.min_useful }}
+      GPU_LOCK: ${{ inputs.gpu_lock_path }}
+      GPU_LOCK_TIMEOUT_MIN: ${{ inputs.gpu_lock_timeout_minutes }}
+    steps:
+      - name: Check out the consumer repository
+        uses: actions/checkout@v7
+
+      - name: Check out local-rag-chat
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.toolkit_repository }}
+          ref: ${{ inputs.toolkit_ref }}
+          path: .local-rag-chat
+
+      - name: Keep the toolkit and artifacts out of git
+        run: |
+          printf '%s\n' '/.local-rag-chat/' "/${WORKDIR}/" >> .git/info/exclude
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Show the GPU
+        run: nvidia-smi
+
+      - name: Remove artifacts from a previous run
+        run: rm -rf "$WORKDIR"
+
+      - name: Build the bridge CLI
+        working-directory: .local-rag-chat/packages/runtime
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the trainer
+        working-directory: .local-rag-chat/packages/trainer
+        env:
+          PYTHON_EXTRAS: ${{ inputs.python_extras }}
+          PYTHON_VERSION: ${{ inputs.python_version }}
+        run: |
+          set -euo pipefail
+          uv python install "$PYTHON_VERSION"
+          args=(--frozen --extra test)
+          for extra in $PYTHON_EXTRAS; do args+=(--extra "$extra"); done
+          uv sync "${args[@]}"
+
+      - name: Define the CLI shortcuts
+        run: |
+          {
+            echo "LOCAL_RAG_BRIDGE=node ${TOOLKIT_DIR}/packages/runtime/dist/cli/bridge.js"
+            echo "LRF=uv run --no-sync --project ${TOOLKIT_DIR}/packages/trainer local-rag-ft"
+            echo "LRF_FILES=--config ${CONFIG_PATH} --manifest ${MANIFEST_PATH} --corpus ${CORPUS_PATH} --eval-questions ${EVAL_QUESTIONS_PATH} --workdir ${WORKDIR}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the corpus
+        env:
+          CORPUS_COMMAND: ${{ inputs.corpus_command }}
+        run: |
+          set -euo pipefail
+          bash -c "$CORPUS_COMMAND"
+          test -s "$CORPUS_PATH" || { echo "::error::corpus_command did not write $CORPUS_PATH"; exit 1; }
+
+      - name: Dataset
+        run: $LRF dataset $LRF_FILES
+
+      - name: Train and evaluate (GPU, serialized by flock)
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$GPU_LOCK")"
+          exec 9>"$GPU_LOCK"
+          echo "waiting for the GPU lock at $GPU_LOCK"
+          if ! flock --timeout "$((GPU_LOCK_TIMEOUT_MIN * 60))" 9; then
+            echo "::error::could not take $GPU_LOCK within ${GPU_LOCK_TIMEOUT_MIN} minutes"
+            exit 1
+          fi
+          echo "GPU lock held"
+          $LRF train $LRF_FILES
+          $LRF eval $LRF_FILES
+          # The lock is released when this shell exits and closes fd 9.
+
+      - name: Gate, export and publish
+        run: $LRF pipeline $LRF_FILES
+
+      - name: Upload the eval report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: eval-report
+          path: ${{ inputs.workdir }}/eval-report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Bump the manifest and open a pull request
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          AUTHOR_NAME: ${{ inputs.commit_author_name }}
+          AUTHOR_EMAIL: ${{ inputs.commit_author_email }}
+        run: |
+          set -euo pipefail
+          REVISION=$(tr -d '[:space:]' < "${WORKDIR}/revision.txt")
+          BRANCH="bot/chat-model-${REVISION}"
+          git checkout -B "$BRANCH"
+          $LRF bump $LRF_FILES --revision "$REVISION"
+          git add -- "$MANIFEST_PATH"
+          git -c user.name="$AUTHOR_NAME" -c user.email="$AUTHOR_EMAIL" \
+            commit -m "chore(chat): point the small model at ${REVISION}"
+          git push -u origin "$BRANCH"
+
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')" ]; then
+            echo "a pull request for $BRANCH is already open"
+            exit 0
+          fi
+          python3 - "${WORKDIR}/eval-report.json" "$REVISION" > pr-body.md <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          fixed, gate = report["fixed"], report.get("gate") or {}
+          print("## Small model")
+          print()
+          print(f"Revision `{sys.argv[2]}` of `{report['repoId']}`.")
+          print()
+          print(f"Useful {fixed['useful']}/{fixed['total']} (required {gate.get('requiredUseful', 'n/a')}). Invented {fixed['invented']}.")
+          print()
+          print("This pull request only updates the small-model manifest.")
+          PY
+          gh pr create --base "$BASE_BRANCH" --head "$BRANCH" \
+            --title "chore(chat): small model ${REVISION}" --body-file pr-body.md

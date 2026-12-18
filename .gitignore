@@ -1,0 +1,35 @@
+# Node / TypeScript
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+npm-debug.log*
+.npm/
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+
+# Trainer artifacts (datasets, merged weights, ONNX exports, reports, vendored exporter)
+artifacts/
+artifacts-unused/
+vendor/
+*.onnx
+*.onnx_data
+*.safetensors
+
+# Local env and editor files
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+*.log
+pr-body.md

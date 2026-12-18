@@ -1,0 +1,114 @@
+import { extractAssistantText } from '../core/assistant-text.js';
+import type { MainToWorker, WorkerToMain } from './protocol.js';
+import { workerErrorMessage } from './protocol.js';
+import type { WorkerGeneration } from './types.js';
+
+/**
+ * Everything the worker needs from Transformers.js, injected so the message
+ * handling can be exercised without the library or a browser.
+ */
+export interface TransformersLike {
+  env: {
+    allowLocalModels: boolean;
+    allowRemoteModels: boolean;
+    useBrowserCache: boolean;
+    backends: {
+      onnx: { wasm?: { numThreads: number; wasmPaths: unknown } };
+    };
+  };
+  pipeline(task: string, model: string, options: Record<string, unknown>): Promise<unknown>;
+  createStreamer(
+    tokenizer: unknown,
+    onText: (text: string) => void
+  ): unknown;
+}
+
+interface LocalPipeline {
+  tokenizer: unknown;
+  (
+    messages: Array<{ role: 'system' | 'user'; content: string }>,
+    options: Record<string, unknown>
+  ): Promise<unknown>;
+}
+
+export interface WorkerController {
+  handle(message: MainToWorker): Promise<void>;
+}
+
+/**
+ * Message handler for the inference worker. `post` sends a message back to
+ * the main thread; errors are reported as `error` messages, never thrown.
+ */
+export function createWorkerController(
+  lib: TransformersLike,
+  post: (message: WorkerToMain) => void
+): WorkerController {
+  let generator: LocalPipeline | null = null;
+  let generation: WorkerGeneration | null = null;
+
+  async function load(message: Extract<MainToWorker, { type: 'load' }>) {
+    const { env } = lib;
+    env.allowLocalModels = false;
+    env.allowRemoteModels = true;
+    env.useBrowserCache = true;
+    const wasm = env.backends.onnx.wasm;
+    if (wasm) {
+      // Multi-thread WASM needs cross-origin isolation, so stay on one thread.
+      wasm.numThreads = 1;
+      if (message.wasmPaths) wasm.wasmPaths = message.wasmPaths;
+    }
+    generation = message.generation;
+    const options: Record<string, unknown> = {
+      device: message.device,
+      dtype: message.model.dtype ?? message.dtype,
+      progress_callback: (info: { status: string; progress?: number }) => {
+        if (info.status !== 'progress_total') return;
+        post({ type: 'progress', progress: Math.round(info.progress ?? 0) });
+      },
+    };
+    if (message.model.revision) options.revision = message.model.revision;
+    generator = (await lib.pipeline('text-generation', message.model.id, options)) as LocalPipeline;
+    post({ type: 'ready' });
+  }
+
+  async function generate(system: string, question: string) {
+    if (!generator || !generation) throw new Error('local model is not loaded');
+    const active = generator;
+    const params = generation;
+    let streamed = '';
+    const streamer = lib.createStreamer(active.tokenizer, (text) => {
+      if (!text) return;
+      streamed += text;
+      post({ type: 'token', text });
+    });
+    const output = await active(
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: question },
+      ],
+      {
+        max_new_tokens: params.maxNewTokens,
+        do_sample: true,
+        temperature: params.temperature,
+        top_k: params.topK,
+        repetition_penalty: params.repetitionPenalty,
+        tokenizer_encode_kwargs: { enable_thinking: params.enableThinking },
+        streamer,
+      }
+    );
+    const text = extractAssistantText(output) || streamed.trim();
+    if (!text) throw new Error('empty local answer');
+    post({ type: 'done', text });
+  }
+
+  return {
+    async handle(message) {
+      try {
+        if (message.type === 'load') await load(message);
+        else await generate(message.system, message.question);
+      } catch (error) {
+        post({ type: 'error', message: workerErrorMessage(error) });
+      }
+    },
+  };
+}

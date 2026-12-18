@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "chunks": [
+    { "id": "en:doc:widgets:0", "locale": "en", "kind": "doc", "slug": "widgets", "title": "Widgets", "heading": "Overview", "text": "Widgets are reusable components. They ship with a CLI and an HTTP API. See https://example.com/widgets for the reference.", "href": "/products/widgets", "citation": "Widgets overview" },
+    { "id": "en:doc:gadgets:0", "locale": "en", "kind": "doc", "slug": "gadgets", "title": "Gadgets", "heading": "Overview", "text": "Gadgets run background jobs and retry failed work three times.", "href": "/products/gadgets", "citation": "Gadgets overview" },
+    { "id": "en:faq:pricing:0", "locale": "en", "kind": "faq", "slug": "pricing", "title": "Pricing", "heading": null, "text": "The starter plan is free. The team plan costs 12 USD per seat.", "href": "/pricing", "citation": "Pricing FAQ" },
+    { "id": "en:about:acme:0", "locale": "en", "kind": "about", "slug": "acme", "title": "About Acme", "heading": "Company", "text": "Acme was founded in 2019 and builds developer tooling.", "href": "/about", "citation": "About Acme" },
+    { "id": "es:doc:widgets:0", "locale": "es", "kind": "doc", "slug": "widgets", "title": "Widgets", "heading": "Resumen", "text": "Los widgets son componentes reutilizables con CLI y API HTTP.", "href": "/es/products/widgets", "citation": "Resumen de widgets" }
+  ]
+}

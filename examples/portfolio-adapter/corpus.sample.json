@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "chunks": [
+    {
+      "id": "es:case-study:apigen:0",
+      "locale": "es",
+      "kind": "case-study",
+      "slug": "apigen",
+      "title": "APiGen",
+      "heading": "De un vistazo",
+      "text": "APiGen es una plataforma de generación de código a partir de especificaciones OpenAPI. Produce servicios y clientes listos para compilar.",
+      "href": "/proyectos/apigen",
+      "citation": "APiGen — De un vistazo"
+    },
+    {
+      "id": "en:case-study:apigen:0",
+      "locale": "en",
+      "kind": "case-study",
+      "slug": "apigen",
+      "title": "APiGen",
+      "heading": "At a glance",
+      "text": "APiGen is a code generation platform driven by OpenAPI specifications. It produces services and clients ready to compile.",
+      "href": "/en/proyectos/apigen",
+      "citation": "APiGen — At a glance"
+    },
+    {
+      "id": "es:case-study:biogas-platform:0",
+      "locale": "es",
+      "kind": "case-study",
+      "slug": "biogas-platform",
+      "title": "Biogas Platform",
+      "heading": "Arquitectura",
+      "text": "La plataforma recibe telemetría por MQTT, la almacena y detecta anomalías en los digestores.",
+      "href": "/proyectos/biogas-platform",
+      "citation": "Biogas Platform — Arquitectura"
+    },
+    {
+      "id": "en:case-study:biogas-platform:0",
+      "locale": "en",
+      "kind": "case-study",
+      "slug": "biogas-platform",
+      "title": "Biogas Platform",
+      "heading": "Architecture",
+      "text": "The platform ingests telemetry over MQTT, stores it and runs anomaly detection on the digesters.",
+      "href": "/en/proyectos/biogas-platform",
+      "citation": "Biogas Platform — Architecture"
+    },
+    {
+      "id": "es:cv-project:ghagga:0",
+      "locale": "es",
+      "kind": "cv-project",
+      "slug": "ghagga",
+      "title": "ghagga",
+      "heading": "Resumen",
+      "text": "ghagga es una herramienta de code review automático que comenta cada pull request.",
+      "href": "/cv",
+      "citation": "CV — ghagga"
+    },
+    {
+      "id": "en:cv-project:ghagga:0",
+      "locale": "en",
+      "kind": "cv-project",
+      "slug": "ghagga",
+      "title": "ghagga",
+      "heading": "Summary",
+      "text": "ghagga is an automated code review tool that comments on every pull request.",
+      "href": "/en/cv",
+      "citation": "CV — ghagga"
+    },
+    {
+      "id": "es:cv-project:consorcio-canalero:0",
+      "locale": "es",
+      "kind": "cv-project",
+      "slug": "consorcio-canalero",
+      "title": "Consorcio Canalero",
+      "heading": "Resumen",
+      "text": "Consorcio Canalero es un sistema de gestión hídrica para un consorcio de Bell Ville.",
+      "href": "/cv",
+      "citation": "CV — Consorcio Canalero"
+    },
+    {
+      "id": "en:cv-project:consorcio-canalero:0",
+      "locale": "en",
+      "kind": "cv-project",
+      "slug": "consorcio-canalero",
+      "title": "Consorcio Canalero",
+      "heading": "Summary",
+      "text": "Consorcio Canalero is a water management system for a canal consortium in Bell Ville.",
+      "href": "/en/cv",
+      "citation": "CV — Consorcio Canalero"
+    },
+    {
+      "id": "es:cv-summary:resumen:0",
+      "locale": "es",
+      "kind": "cv-summary",
+      "slug": "resumen",
+      "title": "Resumen",
+      "heading": "Perfil",
+      "text": "Ingeniero backend con más de 20 años de experiencia construyendo plataformas de datos y herramientas para desarrolladores.",
+      "href": "/cv",
+      "citation": "CV — Resumen"
+    },
+    {
+      "id": "en:cv-summary:summary:0",
+      "locale": "en",
+      "kind": "cv-summary",
+      "slug": "summary",
+      "title": "Summary",
+      "heading": "Profile",
+      "text": "Backend engineer with 20 years of experience building data platforms and developer tooling.",
+      "href": "/en/cv",
+      "citation": "CV — Summary"
+    },
+    {
+      "id": "es:education:universidad-gaston-dachary:0",
+      "locale": "es",
+      "kind": "education",
+      "slug": "universidad-gaston-dachary",
+      "title": "Universidad Gastón Dachary",
+      "heading": "Técnico en Desarrollo de Software",
+      "text": "Universidad Gastón Dachary. Técnico en Desarrollo de Software.",
+      "href": "/cv",
+      "citation": "CV — Formación"
+    },
+    {
+      "id": "en:education:universidad-gaston-dachary:0",
+      "locale": "en",
+      "kind": "education",
+      "slug": "universidad-gaston-dachary",
+      "title": "Universidad Gastón Dachary",
+      "heading": "Software Development Technician",
+      "text": "Universidad Gastón Dachary. Software Development Technician.",
+      "href": "/en/cv",
+      "citation": "CV — Education"
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "locales": {
+    "default": "en",
+    "supported": [
+      "en",
+      "es"
+    ]
+  },
+  "retriever": {
+    "synonyms": {
+      "pricing": [
+        "cost",
+        "fee"
+      ],
+      "cost": [
+        "pricing"
+      ]
+    },
+    "stopwords": {
+      "en": [
+        "please"
+      ]
+    },
+    "genericTitleTokens": [
+      "guide"
+    ],
+    "boosters": {
+      "kinds": {
+        "faq": 1.1
+      }
+    },
+    "shortcuts": [
+      {
+        "id": "about-company",
+        "triggers": [
+          "company",
+          "who",
+          "founder"
+        ],
+        "kinds": [
+          "about"
+        ],
+        "titleIncludes": [
+          "acme"
+        ]
+      }
+    ]
+  },
+  "prompt": {
+    "assistantRole": "a documentation assistant for Acme",
+    "tone": "Plain and direct. No hype.",
+    "refusal": {
+      "en": "I have no published source for that.",
+      "es": "No tengo una fuente publicada sobre eso."
+    },
+    "systemInstructions": [
+      "Keep answers under 120 words."
+    ]
+  },
+  "sentinels": {
+    "noEvidence": "NO_EVIDENCE_X",
+    "greeting": "GREETING_X"
+  },
+  "links": {
+    "allowedPaths": [
+      "/docs",
+      "/legal/*"
+    ]
+  },
+  "paths": {
+    "slugSections": [
+      "products",
+      "blog"
+    ]
+  },
+  "greeting": {
+    "replies": {
+      "en": "Hi. Ask about the docs.",
+      "es": "Hola. Pregunta sobre la documentaci\u00f3n."
+    }
+  },
+  "trainer": {
+    "exportBackend": "optimum",
+    "seed": 7,
+    "gate": {
+      "minUsefulRatio": 0.6
+    },
+    "lora": {
+      "epochs": 1
+    },
+    "eval": {
+      "autoQuery": {
+        "en": "What do the docs say about {title}?"
+      },
+      "autoPath": {
+        "en": "/products/{slug}"
+      }
+    }
+  }
+}

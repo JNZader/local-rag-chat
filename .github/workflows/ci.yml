@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: runtime (typecheck, build, vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/runtime
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: packages/runtime/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Bridge smoke test
+        run: |
+          echo '{"items":[{"id":"hi","query":"hello","locale":"en"}]}' \
+            | node dist/cli/bridge.js prepare \
+                --config ../../examples/portfolio-adapter/rag-chat.config.json \
+                --corpus ../../examples/portfolio-adapter/corpus.sample.json
+
+      - name: Vitest
+        run: npm test
+
+  trainer:
+    name: trainer (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: packages/runtime/package-lock.json
+
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Build the bridge the trainer tests call
+        working-directory: packages/runtime
+        run: |
+          npm ci
+          npm run build
+
+      - name: Pytest
+        working-directory: packages/trainer
+        env:
+          LOCAL_RAG_REQUIRE_BRIDGE: '1'
+        run: |
+          uv python install 3.12
+          uv sync --frozen --extra test
+          uv run --extra test pytest

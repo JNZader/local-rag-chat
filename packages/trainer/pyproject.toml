@@ -1,0 +1,59 @@
+[project]
+name = "local-rag-ft"
+version = "0.1.0"
+description = "RAG-style LoRA fine-tuning, gating, ONNX export and publishing for small local chat models"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Javier Zader" }]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+local-rag-ft = "local_rag_ft.cli:main"
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8.3",
+  "onnx>=1.17",
+  "numpy>=2.1",
+]
+train = [
+  "torch>=2.7",
+  "transformers>=4.46",
+  "peft>=0.13",
+  "trl>=0.12",
+  "datasets>=3.0",
+  "accelerate>=1.0",
+]
+publish = [
+  "huggingface_hub>=0.26",
+]
+export = [
+  "onnxruntime>=1.30",
+]
+optimum = [
+  "optimum[exporters]>=1.23",
+  "onnxruntime>=1.30",
+]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+  "bridge: needs the built Node local-rag-bridge CLI (npm run build in packages/runtime)",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["local_rag_ft"]

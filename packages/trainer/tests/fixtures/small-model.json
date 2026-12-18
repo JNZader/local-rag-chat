@@ -1,0 +1,7 @@
+{
+  "id": "acme/docs-chat-ONNX",
+  "revision": "main",
+  "dtype": "q4f16",
+  "baseModel": "Qwen/Qwen2.5-0.5B-Instruct",
+  "publishedAt": null
+}

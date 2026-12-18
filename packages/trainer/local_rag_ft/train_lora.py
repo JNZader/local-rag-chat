@@ -1,0 +1,207 @@
+"""LoRA SFT on the configured base model. Unsloth when it imports, otherwise TRL+PEFT."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from local_rag_ft.config import Project
+
+
+def _seed(seed: int) -> None:
+    import random
+
+    import numpy as np
+    import torch
+
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.use_deterministic_algorithms(True, warn_only=True)
+
+
+def read_rows(path: Path) -> list[dict[str, Any]]:
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if not rows:
+        raise SystemExit(f"{path} is empty")
+    return rows
+
+
+def missing_targets(found: set[str], targets: list[str]) -> list[str]:
+    return [name for name in targets if name not in found]
+
+
+def _require_targets(model: object, targets: list[str]) -> None:
+    found: set[str] = set()
+    for name, module in model.named_modules():  # type: ignore[attr-defined]
+        if module.__class__.__name__ in {"Linear", "Conv1d"}:
+            found.add(name.rsplit(".", 1)[-1])
+    missing = missing_targets(found, targets)
+    if missing:
+        raise SystemExit(
+            "LoRA target layers not found: "
+            + ", ".join(missing)
+            + ". Available linear layers: "
+            + ", ".join(sorted(found))
+            + ". Set trainer.lora.targetModules for this architecture."
+        )
+
+
+def fit_rows(rows: list[dict[str, Any]], tokenizer: Any, max_len: int) -> list[dict[str, Any]]:
+    kept: list[dict[str, Any]] = []
+    skipped = 0
+    for row in rows:
+        messages = row["messages"]
+        try:
+            ids = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=False)
+        except TypeError:
+            ids = tokenizer.apply_chat_template(messages, tokenize=True)
+        if len(ids) <= max_len:
+            kept.append({"messages": messages})
+        else:
+            skipped += 1
+    print(f"examples within {max_len} tokens: {len(kept)} (skipped {skipped})")
+    if not kept:
+        raise SystemExit("no example fits the context window")
+    return kept
+
+
+def _sft_config(output_dir: str, lora: dict[str, Any], seed: int):
+    from trl import SFTConfig
+
+    common = {
+        "output_dir": output_dir,
+        "num_train_epochs": lora["epochs"],
+        "per_device_train_batch_size": lora["batchSize"],
+        "gradient_accumulation_steps": lora["gradientAccumulation"],
+        "learning_rate": lora["learningRate"],
+        "bf16": True,
+        "packing": False,
+        "seed": seed,
+        "logging_steps": 10,
+        "save_strategy": "epoch",
+        "report_to": [],
+        "gradient_checkpointing": True,
+    }
+    length = lora["maxSeqLength"]
+    attempts = (
+        {"max_length": length, "completion_only_loss": True},
+        {"max_seq_length": length, "completion_only_loss": True},
+        {"max_length": length, "assistant_only_loss": True},
+        {"max_seq_length": length, "assistant_only_loss": True},
+    )
+    for extra in attempts:
+        try:
+            return SFTConfig(**common, **extra)
+        except TypeError:
+            continue
+    raise SystemExit("TRL accepted none of max_length/completion_only_loss. Check the 'train' extra version.")
+
+
+def _trainer(model, tokenizer, dataset, config, peft_config):
+    from trl import SFTTrainer
+
+    try:
+        return SFTTrainer(
+            model=model,
+            args=config,
+            train_dataset=dataset,
+            processing_class=tokenizer,
+            peft_config=peft_config,
+        )
+    except TypeError:
+        return SFTTrainer(
+            model=model,
+            args=config,
+            train_dataset=dataset,
+            tokenizer=tokenizer,
+            peft_config=peft_config,
+        )
+
+
+def _train_trl(project: Project, kept: list[dict[str, Any]], out: Path) -> None:
+    import torch
+    from datasets import Dataset
+    from peft import LoraConfig
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    lora = project.lora
+    base = project.base_model
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16, device_map="auto")
+    _require_targets(model, lora["targetModules"])
+    peft_config = LoraConfig(
+        r=lora["rank"],
+        lora_alpha=lora["alpha"],
+        lora_dropout=lora["dropout"],
+        bias="none",
+        task_type="CAUSAL_LM",
+        target_modules=lora["targetModules"],
+    )
+    config = _sft_config(str(out / "checkpoints"), lora, project.seed)
+    trainer = _trainer(model, tokenizer, Dataset.from_list(kept), config, peft_config)
+    trainer.train()
+    merged = trainer.model.merge_and_unload()
+    merged.save_pretrained(out)
+    tokenizer.save_pretrained(out)
+
+
+def _train_unsloth(fast: Any, project: Project, kept: list[dict[str, Any]], out: Path) -> None:
+    import torch
+    from datasets import Dataset
+
+    lora = project.lora
+    model, tokenizer = fast.from_pretrained(
+        model_name=project.base_model,
+        max_seq_length=lora["maxSeqLength"],
+        dtype=torch.bfloat16,
+        load_in_4bit=False,
+    )
+    _require_targets(model, lora["targetModules"])
+    model = fast.get_peft_model(
+        model,
+        r=lora["rank"],
+        lora_alpha=lora["alpha"],
+        lora_dropout=lora["dropout"],
+        target_modules=lora["targetModules"],
+        use_gradient_checkpointing="unsloth",
+    )
+    config = _sft_config(str(out / "checkpoints"), lora, project.seed)
+    trainer = _trainer(model, tokenizer, Dataset.from_list(kept), config, None)
+    trainer.train()
+    model.save_pretrained_merged(str(out), tokenizer, save_method="merged_16bit")
+
+
+def train(project: Project, train_path: Path | None = None, out: Path | None = None) -> Path:
+    import torch
+
+    if not torch.cuda.is_available():
+        raise SystemExit("Training needs CUDA.")
+    _seed(project.seed)
+    print(f"GPU {torch.cuda.get_device_name()} capability={torch.cuda.get_device_capability()}")
+    target = out or project.merged_dir
+    target.mkdir(parents=True, exist_ok=True)
+
+    fast = None
+    try:
+        from unsloth import FastLanguageModel
+
+        fast = FastLanguageModel
+        print("backend=unsloth")
+    except Exception as exc:  # noqa: BLE001 - any import failure falls back to TRL
+        print(f"backend=trl+peft ({exc.__class__.__name__}: {exc})")
+
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(project.base_model)
+    kept = fit_rows(read_rows(train_path or project.train_path), tokenizer, project.lora["maxSeqLength"])
+    if fast is None:
+        _train_trl(project, kept, target)
+    else:
+        _train_unsloth(fast, project, kept, target)
+    print(f"merged model in {target}")
+    return target

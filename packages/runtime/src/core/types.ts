@@ -1,0 +1,207 @@
+/** A retrievable unit of consumer content. Locale and kind are free-form strings. */
+export interface QaChunk {
+  id: string;
+  locale: string;
+  kind: string;
+  slug: string;
+  title: string;
+  heading: string | null;
+  text: string;
+  href: string;
+  citation: string;
+}
+
+export interface LocaleConfig {
+  /** Locale used when a path or request does not name one. */
+  default: string;
+  supported: string[];
+  /** Display names used in the "Reply in X" rule. Falls back to built-in names, then the code. */
+  names?: Record<string, string>;
+}
+
+/**
+ * A rule that returns one chunk directly for questions made only of the trigger
+ * vocabulary, when ranking found nothing of the wanted kind. It replaces
+ * hard-coded "education" style shortcuts with consumer data.
+ */
+export interface IntentShortcut {
+  id: string;
+  /** Query tokens (normalized and stemmed like the corpus) that activate the rule. */
+  triggers: string[];
+  /** The rule applies only when every informative query token is a trigger. Default true. */
+  requirePure?: boolean;
+  /** Chunk kinds to look for. */
+  kinds: string[];
+  /** Optional case-insensitive substrings; the chunk title/heading must include one. */
+  titleIncludes?: string[];
+  /** Skip the rule when the ranked list already holds a chunk of one of `kinds`. Default true. */
+  skipWhenRankedHasKind?: boolean;
+}
+
+export interface RetrieverBoosters {
+  /** Added to a token's saturation term when the token also matches title/heading. */
+  titleBonus?: number;
+  /** Ranking multiplier for chunks whose slug equals the page the user is viewing. */
+  preferSlug?: number;
+  /** Ranking multiplier per chunk kind. */
+  kinds?: Record<string, number>;
+  /** Ranking multiplier per chunk slug. */
+  slugs?: Record<string, number>;
+}
+
+export interface RetrieverConfig {
+  topK?: number;
+  /** Fraction of the current question's tokens a chunk must contain to qualify. */
+  coreTokenFloor?: number;
+  k1?: number;
+  b?: number;
+  minTokenLength?: number;
+  /** Weight of prior-turn tokens. Context only, never qualification. */
+  priorQueryWeight?: number;
+  /** Weight of synonym expansions relative to the token they expand. */
+  synonymWeight?: number;
+  /** Extra stopwords, merged with the built-in lists unless `replaceDefaultStopwords`. */
+  stopwords?: string[] | Record<string, string[]>;
+  replaceDefaultStopwords?: boolean;
+  /** Query-side synonyms keyed by token. */
+  synonyms?: Record<string, string[]>;
+  /** Tokens that appear on several chunks' titles and must not select one. */
+  genericTitleTokens?: string[];
+  boosters?: RetrieverBoosters;
+  shortcuts?: IntentShortcut[];
+}
+
+export interface PromptConfig {
+  /** One line describing the assistant, e.g. "a documentation assistant for Acme". */
+  assistantRole?: string;
+  /** Style guidance, e.g. "Engineer-to-peer. No hype." */
+  tone?: string;
+  /** Extra rules appended after the grounding rules. They cannot remove the built-in ones. */
+  systemInstructions?: string[];
+  /**
+   * Refusal wording per locale. Used by the refusal rules in the prompt and by
+   * the trainer as the target answer for refused questions.
+   */
+  refusal?: Record<string, string>;
+  /** Template for the off-topic rule. Placeholders: {refusal}. */
+  offTopicRule?: string;
+  /** Template for the insufficient-sources rule. Placeholders: {refusal}. */
+  insufficientRule?: string;
+  /** Template for the citation rule. */
+  citationRule?: string;
+  /** Template for the language rule. Placeholders: {language}. */
+  languageRule?: string;
+  /** Template for the page-context rule. Placeholders: {slug}. */
+  viewingRule?: string;
+}
+
+export interface GreetingConfig {
+  /** Words that, alone, make a question a greeting. Per locale or flat. */
+  words?: string[] | Record<string, string[]>;
+  /** Replies the trainer teaches for greetings, per locale. */
+  replies?: Record<string, string>;
+}
+
+/** Assistant texts the runtime returns instead of calling the model. */
+export interface SentinelConfig {
+  noEvidence?: string;
+  greeting?: string;
+  unavailable?: string;
+}
+
+export interface LinkConfig {
+  /** Static paths that are always valid link targets. A trailing `*` matches a prefix. */
+  allowedPaths?: string[];
+}
+
+export interface GenerationConfig {
+  maxNewTokens?: number;
+  temperature?: number;
+  topK?: number;
+  repetitionPenalty?: number;
+  /** Passed to the chat template as `enable_thinking`. */
+  enableThinking?: boolean;
+}
+
+export interface BrowserModelConfig {
+  /** Cache API bucket Transformers.js writes to. */
+  cacheName?: string;
+  /** Human labels shown before a download, per dtype. */
+  downloadLabels?: Partial<Record<'q4' | 'q4f16', string>>;
+  /** Minimum `navigator.deviceMemory` (GB) to try single-thread WASM. */
+  wasmMinMemoryGb?: number;
+  generation?: GenerationConfig;
+  /** Same-origin ONNX Runtime files. Omit to let Transformers.js use its default CDN. */
+  wasmPaths?: { mjs: string; wasm: string };
+}
+
+export interface ChatConfig {
+  version?: number;
+  locales: LocaleConfig;
+  retriever?: RetrieverConfig;
+  prompt?: PromptConfig;
+  greeting?: GreetingConfig;
+  sentinels?: SentinelConfig;
+  links?: LinkConfig;
+  browser?: BrowserModelConfig;
+  /** Path conventions used by the CLI bridge to derive a locale and slug from a URL path. */
+  paths?: PathRulesConfig;
+  /** Trainer settings. The runtime ignores this section. */
+  trainer?: Record<string, unknown>;
+}
+
+export interface PathRulesConfig {
+  /** Whether the first path segment can be a locale code. Default true. */
+  localePrefix?: boolean;
+  /** Sections whose second segment is a slug, e.g. ["projects", "blog"]. */
+  slugSections?: string[];
+}
+
+export interface PathContext {
+  locale: string;
+  preferSlug: string | null;
+  /** Free-form label for the matched section, or "site". */
+  kind: string;
+}
+
+export type PathParser = (pathname: string) => PathContext;
+
+export interface SourceRef {
+  title: string;
+  href: string;
+  citation: string;
+}
+
+export type RetrievalOptions = {
+  preferSlug?: string | null;
+  priorQuery?: string | null;
+};
+
+/** What retrieval produced for one query. */
+export interface RetrievalResult {
+  chunks: QaChunk[];
+  /** Tokens of the current question after stopword removal and stemming. */
+  coreTokens: string[];
+  /** True when a shortcut rule produced the result instead of ranking. */
+  shortcut: string | null;
+}
+
+export type PreparedTurn =
+  | { kind: 'canned'; reason: 'greeting' | 'no-evidence'; text: string }
+  | { kind: 'generate'; system: string; question: string; chunks: QaChunk[] };
+
+export interface HistoryEntry {
+  role: string;
+  text: string;
+}
+
+export interface SmallModelManifest {
+  id: string;
+  revision: string;
+  dtype: 'q4' | 'q4f16';
+  baseModel: string;
+  publishedAt: string | null;
+  exportBackend?: string;
+  usefulScore?: number;
+  fixedTotal?: number;
+}
