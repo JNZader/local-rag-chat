@@ -109,6 +109,13 @@ export interface PromptConfig {
   insufficientRule?: string;
   /** Template for the citation rule. */
   citationRule?: string;
+  /**
+   * Citation format for prompts and post-processing:
+   * - 'markdown' (default): [title](href)
+   * - 'passage': numeric [1], [2] referencing retrieved passageId
+   * - 'both': numeric [1] alongside [title](href)
+   */
+  citationStyle?: 'markdown' | 'passage' | 'both';
   /** Template for the language rule. Placeholders: {language}. */
   languageRule?: string;
   /** Template for the page-context rule. Placeholders: {slug}. */
@@ -190,6 +197,8 @@ export interface SourceRef {
   title: string;
   href: string;
   citation: string;
+  /** Optional 1-based passage number when passage citations are enabled. */
+  passageId?: number;
 }
 
 export type RetrievalOptions = {

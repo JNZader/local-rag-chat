@@ -155,10 +155,14 @@ def _pick(table: dict[str, Any], locale: str, project: Project, empty: Any = ())
     return table.get("en", empty)
 
 
-def _cite(chunk: dict[str, Any]) -> str:
+def _cite(chunk: dict[str, Any], *, style: str = "markdown", passage_index: int = 1) -> str:
     body = first_sentences(str(chunk.get("text") or ""))
+    if style == "passage":
+        return f"{body} [{passage_index}]".strip()
     label = str(chunk.get("heading") or chunk.get("title") or "source")
     label = label.replace("[", "").replace("]", "").strip() or str(chunk["title"])
+    if style == "both":
+        return f"{body} [{passage_index}] [{label}]({chunk['href']})".strip()
     return f"{body} [{label}]({chunk['href']})".strip()
 
 
@@ -376,7 +380,7 @@ def build_dataset(
                     kind="answer",
                     reason=None,
                     query=query,
-                    answer=_cite(chunk),
+                    answer=_cite(chunk, style=str((project.config.get("prompt") or {}).get("citationStyle") or "markdown"), passage_index=1),
                     prefer_slug=prefer,
                     chunks=tuple(sources),
                 )

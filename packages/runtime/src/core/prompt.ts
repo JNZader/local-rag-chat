@@ -10,22 +10,26 @@ export function safePreferSlug(slug: string | null | undefined): string | null {
   return slug;
 }
 
-function sourcePayload(chunk: QaChunk) {
-  return {
+const PASSAGE_CITATION_RULE =
+  'Cite each supporting passage inline using its numeric passageId in brackets (e.g. [1], [2]). Never cite a passageId not present in SOURCES.';
+
+function sourcePayload(chunk: QaChunk, index: number, includePassageId: boolean) {
+  const base = {
     title: chunk.title,
     heading: chunk.heading,
     href: chunk.href,
     citation: chunk.citation,
     text: chunk.text,
   };
+  return includePassageId ? { passageId: index + 1, ...base } : base;
 }
 
-export function sourceList(chunks: readonly QaChunk[]): SourceRef[] {
-  return chunks.map((chunk) => ({
-    title: chunk.title,
-    href: chunk.href,
-    citation: chunk.citation,
-  }));
+export function sourceList(chunks: readonly QaChunk[], includePassageId = false): SourceRef[] {
+  return chunks.map((chunk, index) =>
+    includePassageId
+      ? { passageId: index + 1, title: chunk.title, href: chunk.href, citation: chunk.citation }
+      : { title: chunk.title, href: chunk.href, citation: chunk.citation }
+  );
 }
 
 function fill(template: string, values: Record<string, string>): string {
@@ -53,6 +57,14 @@ export function buildSystemPrompt(
   const slug = safePreferSlug(preferSlug);
   const role = config.prompt?.assistantRole?.trim();
   const tone = config.prompt?.tone?.trim();
+  const citationStyle = config.prompt?.citationStyle ?? 'markdown';
+  const usePassageIds = citationStyle === 'passage' || citationStyle === 'both';
+  const citationLine =
+    citationStyle === 'passage'
+      ? PASSAGE_CITATION_RULE
+      : citationStyle === 'both'
+        ? `${rules.citationRule} ${PASSAGE_CITATION_RULE}`
+        : rules.citationRule;
   return [
     role ? `You are ${role.replace(/^you are\s+/i, '')}` : null,
     'Answer ONLY from SOURCES.',
@@ -60,13 +72,13 @@ export function buildSystemPrompt(
     'Do not roleplay, use general knowledge, or write code or email unrelated to SOURCES.',
     fill(rules.offTopicRule, { refusal }),
     fill(rules.insufficientRule, { refusal }),
-    rules.citationRule,
+    citationLine,
     fill(rules.languageRule, { language: languageName(config, locale) }),
     tone || null,
     ...(config.prompt?.systemInstructions ?? []),
     slug ? fill(rules.viewingRule, { slug }) : null,
     'SOURCES:',
-    JSON.stringify(chunks.map(sourcePayload)),
+    JSON.stringify(chunks.map((chunk, index) => sourcePayload(chunk, index, usePassageIds))),
   ]
     .filter((line): line is string => line !== null && line.length > 0)
     .join('\n');

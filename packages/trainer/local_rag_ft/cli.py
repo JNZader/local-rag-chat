@@ -11,7 +11,7 @@ from typing import Callable
 from local_rag_ft import __version__
 from local_rag_ft.config import ConfigError, Project
 
-COMMANDS = ("dataset", "train", "eval", "gate", "export-onnx", "publish", "pipeline", "bump")
+COMMANDS = ("dataset", "train", "eval", "benchmark", "gate", "export-onnx", "publish", "pipeline", "bump")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,6 +46,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="dev-only: run an OpenAI-compatible LLM judge (configured via LOCAL_RAG_JUDGE_* env vars)",
     )
+    bench = sub.add_parser("benchmark", parents=[common], help="compare a baseline model against the fine-tuned model")
+    bench.add_argument("--baseline-model", help="HF/ONNX model ID or local directory for the baseline")
+    bench.add_argument(
+        "--baseline-preset",
+        choices=["base", "occ-rag-0.6b-onnx"],
+        help="named baseline preset (e.g. occ-rag-0.6b-onnx -> occ-ai/OCC-RAG-0.6B-ONNX)",
+    )
+    bench.add_argument("--merged", help="fine-tuned merged model directory")
+    bench.add_argument("--out-json", help="output JSON path (default: <workdir>/benchmark-report.json)")
+    bench.add_argument("--out-md", help="output Markdown path (default: <workdir>/benchmark-report.md)")
     gate_args = argparse.ArgumentParser(add_help=False)
     gate_args.add_argument("--min-useful", type=int, help="absolute useful-score floor")
     gate_args.add_argument("--min-useful-ratio", type=float, help="useful fraction of the questions (0-1)")
@@ -115,6 +125,22 @@ def cmd_eval(args: argparse.Namespace) -> int:
         judge = OpenAICompatibleJudge()
     report = run_eval(project, merged=Path(args.merged) if args.merged else None, judge=judge)
     write_report(report, project.report_path)
+    return 0
+
+
+def cmd_benchmark(args: argparse.Namespace) -> int:
+    from local_rag_ft.benchmark import run_benchmark
+
+    project = _project(args)
+    _, markdown = run_benchmark(
+        project,
+        baseline_model=args.baseline_model,
+        baseline_preset=args.baseline_preset,
+        candidate_merged=Path(args.merged) if args.merged else None,
+        out_json=Path(args.out_json) if args.out_json else None,
+        out_md=Path(args.out_md) if args.out_md else None,
+    )
+    print(markdown)
     return 0
 
 
@@ -209,6 +235,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "dataset": cmd_dataset,
     "train": cmd_train,
     "eval": cmd_eval,
+    "benchmark": cmd_benchmark,
     "gate": cmd_gate,
     "export-onnx": cmd_export,
     "publish": cmd_publish,

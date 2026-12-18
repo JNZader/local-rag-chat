@@ -1,5 +1,6 @@
 import { stripThinking } from '../core/assistant-text.js';
 import { asLocale } from '../core/config.js';
+import { filterUngroundedCitations } from '../core/citations.js';
 import { filterUngroundedLinks } from '../core/links.js';
 import { prepareTurn } from '../core/prepare.js';
 import { sourceList } from '../core/prompt.js';
@@ -58,11 +59,16 @@ export async function runLocalAnswer(input: RunLocalAnswerInput): Promise<LocalR
     question: prepared.question,
     onToken: input.onToken,
   });
-  const text = filterUngroundedLinks(stripThinking(raw), prepared.chunks, {
+  const citationStyle = config.prompt?.citationStyle ?? 'markdown';
+  const usePassageIds = citationStyle === 'passage' || citationStyle === 'both';
+  let text = filterUngroundedLinks(stripThinking(raw), prepared.chunks, {
     allowedPaths: config.links?.allowedPaths,
   });
+  if (usePassageIds) {
+    text = filterUngroundedCitations(text, prepared.chunks.length);
+  }
   if (!text.trim()) {
     throw new Error('empty local answer');
   }
-  return { text, sources: sourceList(prepared.chunks), kind: 'generated' };
+  return { text, sources: sourceList(prepared.chunks, usePassageIds), kind: 'generated' };
 }

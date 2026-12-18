@@ -1,4 +1,5 @@
 export * from './assistant-text.js';
+export * from './citations.js';
 export * from './config.js';
 export * from './defaults.js';
 export * from './embeddings.js';

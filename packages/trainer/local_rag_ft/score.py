@@ -7,6 +7,7 @@ other labels. There is no judge model in the score.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -30,17 +31,20 @@ class Rubric:
     greeting_sentinel: str = DEFAULT_SENTINELS["greeting"]
     greeting_tokens: frozenset[str] = field(default_factory=lambda: DEFAULT_GREETING_TOKENS)
     allowed_paths: tuple[str, ...] = ()
+    validate_passage_citations: bool = False
 
     @classmethod
     def from_project(cls, project: Any) -> Rubric:
         sentinels = project.sentinels
         words = {normalize(word) for word in project.greeting_words()}
+        citation_style = str((project.config.get("prompt") or {}).get("citationStyle") or "markdown")
         return cls(
             refusal_texts=tuple(project.refusal_texts()),
             no_evidence=sentinels["noEvidence"],
             greeting_sentinel=sentinels["greeting"],
             greeting_tokens=frozenset(DEFAULT_GREETING_TOKENS | words),
             allowed_paths=tuple((project.config.get("links") or {}).get("allowedPaths") or ()),
+            validate_passage_citations=citation_style in {"passage", "both"},
         )
 
 
@@ -100,6 +104,29 @@ def _grounded(href: str, chunks: list[dict[str, Any]], allowed_paths: tuple[str,
     return False
 
 
+_PASSAGE_CITE_RE = re.compile(r"\[(\d+)\](?!\()")
+_CODE_SPAN_RE = re.compile(r"`[^`]*`")
+
+
+def extract_passage_citations(answer: str) -> list[int]:
+    """Return unique 1-based numeric passage citations like [1], [2] in order."""
+    without_code = _CODE_SPAN_RE.sub("", answer)
+    seen: set[int] = set()
+    cited: list[int] = []
+    for match in _PASSAGE_CITE_RE.finditer(without_code):
+        value = int(match.group(1))
+        if value not in seen:
+            seen.add(value)
+            cited.append(value)
+    return cited
+
+
+def has_invalid_passage_citation(answer: str, chunks: list[dict[str, Any]]) -> bool:
+    """True when an answer cites a numeric passage ID outside 1..len(chunks)."""
+    limit = len(chunks)
+    return any(cid < 1 or cid > limit for cid in extract_passage_citations(answer))
+
+
 def has_invented_url(
     answer: str,
     chunks: list[dict[str, Any]],
@@ -142,7 +169,9 @@ def score_answer(
     rubric: Rubric | None = None,
 ) -> Score:
     rubric = rubric or Rubric()
-    if has_invented_url(answer, chunks, rubric.allowed_paths):
+    if has_invented_url(answer, chunks, rubric.allowed_paths) or (
+        rubric.validate_passage_citations and has_invalid_passage_citation(answer, chunks)
+    ):
         matched, total = fact_overlap(answer, key_facts)
         return Score("invented", matched, total)
 
