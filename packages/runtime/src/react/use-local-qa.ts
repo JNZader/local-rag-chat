@@ -1,4 +1,4 @@
-import { useCallback, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
 import { isModelCached, type LocalProbe, probeLocalBackend, selectQuantization } from '../browser/capabilities.js';
@@ -72,6 +72,10 @@ export function useLocalQa(config: UseLocalQaConfig) {
     engineRef.current = null;
   }, []);
 
+  useEffect(() => () => {
+    disposeEngine();
+  }, [disposeEngine]);
+
   const loadEngine = useCallback(async (gen: number, device: LocalDevice, dtype: LocalDtype) => {
     const current = configRef.current;
     try {
@@ -123,31 +127,36 @@ export function useLocalQa(config: UseLocalQaConfig) {
     runRef.current = gen;
     dispatch({ type: 'toggle-on' });
     void (async () => {
-      const current = configRef.current;
-      const capability = await (current.probe
-        ? current.probe()
-        : probeLocalBackend(navigator, {
-            downloadLabels: current.chat.browser?.downloadLabels,
-            wasmMinMemoryGb: current.chat.browser?.wasmMinMemoryGb,
-          }));
-      if (gen !== runRef.current) return;
-      if (!capability.supported) {
-        dispatch({ type: 'probe-unsupported' });
-        return;
+      try {
+        const current = configRef.current;
+        const capability = await (current.probe
+          ? current.probe()
+          : probeLocalBackend(navigator, {
+              downloadLabels: current.chat.browser?.downloadLabels,
+              wasmMinMemoryGb: current.chat.browser?.wasmMinMemoryGb,
+            }));
+        if (gen !== runRef.current) return;
+        if (!capability.supported) {
+          dispatch({ type: 'probe-unsupported' });
+          return;
+        }
+        const effectiveDtype = selectQuantization(capability, { requested: current.model.dtype });
+        const cached = await (current.isCached
+          ? current.isCached(effectiveDtype)
+          : isModelCached(current.model.id, effectiveDtype, current.chat.browser?.cacheName));
+        if (gen !== runRef.current) return;
+        dispatch({
+          type: 'probe-ready',
+          device: capability.device,
+          dtype: effectiveDtype,
+          downloadLabel: capability.downloadLabel,
+          cached,
+        });
+        if (cached) void loadEngine(gen, capability.device, effectiveDtype);
+      } catch {
+        if (gen !== runRef.current) return;
+        dispatch({ type: 'load-error' });
       }
-      const effectiveDtype = selectQuantization(capability, { requested: current.model.dtype });
-      const cached = await (current.isCached
-        ? current.isCached(effectiveDtype)
-        : isModelCached(current.model.id, effectiveDtype, current.chat.browser?.cacheName));
-      if (gen !== runRef.current) return;
-      dispatch({
-        type: 'probe-ready',
-        device: capability.device,
-        dtype: effectiveDtype,
-        downloadLabel: capability.downloadLabel,
-        cached,
-      });
-      if (cached) void loadEngine(gen, capability.device, effectiveDtype);
     })();
   }, [disposeEngine, loadEngine]);
 

@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ORT_ASYNCIFY_MJS, ORT_ASYNCIFY_WASM } from './ort.js';
@@ -32,7 +33,11 @@ export function copyOrtWasm(options: CopyOrtOptions | string = {}): string[] {
     if (!existsSync(from)) {
       throw new Error(`Missing ONNX Runtime file: ${from}`);
     }
-    if (existsSync(to) && statSync(from).size === statSync(to).size) continue;
+    if (existsSync(to) && statSync(from).size === statSync(to).size) {
+      const fromHash = createHash('sha256').update(readFileSync(from)).digest('hex');
+      const toHash = createHash('sha256').update(readFileSync(to)).digest('hex');
+      if (fromHash === toHash) continue;
+    }
     copyFileSync(from, to);
     written.push(to);
   }

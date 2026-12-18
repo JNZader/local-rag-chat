@@ -52,7 +52,7 @@ describe('createLocalEngine', () => {
     const engine = engineWith(worker);
     const tokens: string[] = [];
     const answer = engine.generate({ system: 's', question: 'q', onToken: (t) => tokens.push(t) });
-    expect(worker.sent[0]).toEqual({ type: 'generate', system: 's', question: 'q' });
+    expect(worker.sent[0]).toEqual({ type: 'generate', requestId: 1, system: 's', question: 'q' });
     worker.emit({ type: 'token', text: 'He' });
     worker.emit({ type: 'token', text: 'llo' });
     worker.emit({ type: 'done', text: 'Hello' });

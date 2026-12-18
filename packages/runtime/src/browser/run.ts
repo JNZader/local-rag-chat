@@ -8,6 +8,17 @@ import { resolveRetriever, type Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
 import type { LocalGenerator } from './contract.js';
 
+const defaultRetrieverCache = new WeakMap<ChatConfig, Retriever>();
+
+function cachedDefaultRetriever(config: ChatConfig): Retriever {
+  let retriever = defaultRetrieverCache.get(config);
+  if (!retriever) {
+    retriever = resolveRetriever(config);
+    defaultRetrieverCache.set(config, retriever);
+  }
+  return retriever;
+}
+
 export interface LocalRunResult {
   text: string;
   sources: SourceRef[];
@@ -47,7 +58,7 @@ export async function runLocalAnswer(input: RunLocalAnswerInput): Promise<LocalR
     path: input.path,
     chunks,
     parsePath: input.parsePath,
-    retriever: resolveRetriever(config, input.retriever),
+    retriever: input.retriever ?? cachedDefaultRetriever(config),
   });
 
   if (prepared.kind === 'canned') {

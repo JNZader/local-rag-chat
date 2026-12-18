@@ -8,20 +8,21 @@ export interface WasmPathsMessage {
 export type MainToWorker =
   | {
       type: 'load';
+      requestId?: number;
       device: LocalDevice;
       dtype: LocalDtype;
       model: WorkerModel;
       generation: WorkerGeneration;
       wasmPaths?: WasmPathsMessage;
     }
-  | { type: 'generate'; system: string; question: string };
+  | { type: 'generate'; requestId?: number; system: string; question: string };
 
 export type WorkerToMain =
-  | { type: 'progress'; progress: number }
-  | { type: 'ready' }
-  | { type: 'token'; text: string }
-  | { type: 'done'; text: string }
-  | { type: 'error'; message: string };
+  | { type: 'progress'; requestId?: number; progress: number }
+  | { type: 'ready'; requestId?: number }
+  | { type: 'token'; requestId?: number; text: string }
+  | { type: 'done'; requestId?: number; text: string }
+  | { type: 'error'; requestId?: number; message: string };
 
 export function workerErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message.slice(0, 300);

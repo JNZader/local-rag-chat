@@ -169,4 +169,31 @@ describe('useLocalQa', () => {
     expect(engine.load).not.toHaveBeenCalled();
     expect(hook.api.session.phase).toBe('off');
   });
+  it('disposes the active engine when unmounted', async () => {
+    const engine = fakeEngine();
+    const hook = mount({ createEngine: () => engine });
+    await bringUp(hook);
+    expect(engine.dispose).not.toHaveBeenCalled();
+    act(() => root?.unmount());
+    root = null;
+    expect(engine.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('transitions out of probing if probe() or isCached() rejects', async () => {
+    const hook1 = mount({ probe: async () => { throw new Error('webgpu crashed'); } });
+    await act(async () => hook1.api.toggle());
+    await flush();
+    expect(hook1.api.session.phase).toBe('off');
+    expect(hook1.api.session.degraded).toBe(true);
+    expect(hook1.api.notice).toBe('fallback');
+
+    act(() => root?.unmount());
+    root = null;
+
+    const hook2 = mount({ isCached: async () => { throw new Error('cache api error'); } });
+    await act(async () => hook2.api.toggle());
+    await flush();
+    expect(hook2.api.session.phase).toBe('off');
+    expect(hook2.api.session.degraded).toBe(true);
+  });
 });

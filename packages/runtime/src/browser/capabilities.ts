@@ -153,7 +153,16 @@ function weightFile(dtype: LocalDtype): string {
 }
 
 export function isCachedModelUrl(url: string, modelId: string, dtype: LocalDtype): boolean {
-  return url.includes(modelId) && url.includes(weightFile(dtype));
+  const cleanId = modelId.replace(/^\/+|\/+$/g, '');
+  if (!cleanId) return false;
+  let pathname = url;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    // Relative URL or path-like string; match against raw string.
+  }
+  const boundedId = pathname.includes(`/${cleanId}/`) || pathname.startsWith(`${cleanId}/`);
+  return boundedId && pathname.includes(weightFile(dtype));
 }
 
 /** True when the transformers.js Cache API already holds this dtype's weights. */

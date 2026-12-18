@@ -29,6 +29,7 @@ export function defaultCreateWorker(): Worker {
 }
 
 interface Pending<T> {
+  id: number;
   resolve: (value: T) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -44,32 +45,48 @@ export function createLocalEngine(options: EngineOptions): LocalEngine {
   const loadTimeout = options.loadTimeoutMs ?? LOAD_TIMEOUT_MS;
   const generateTimeout = options.generateTimeoutMs ?? GENERATE_TIMEOUT_MS;
   let settled = false;
+  let nextRequestId = 1;
 
-  let pendingLoad: (Pending<void> & { onProgress: (progress: number) => void }) | null = null;
+  let pendingLoad:
+    | (Pending<void> & { promise: Promise<void>; progressListeners: Array<(progress: number) => void> })
+    | null = null;
   let pendingGenerate: (Pending<string> & { onToken: (text: string) => void }) | null = null;
 
-  function fail(error: Error) {
+  function failLoad(error: Error) {
     const load = pendingLoad;
-    const generate = pendingGenerate;
     pendingLoad = null;
-    pendingGenerate = null;
     if (load) {
       clearTimeout(load.timer);
       load.reject(error);
     }
+  }
+
+  function failGenerate(error: Error) {
+    const generate = pendingGenerate;
+    pendingGenerate = null;
     if (generate) {
       clearTimeout(generate.timer);
       generate.reject(error);
     }
   }
 
+  function failAll(error: Error) {
+    failLoad(error);
+    failGenerate(error);
+  }
+
   worker.onmessage = (event: MessageEvent<WorkerToMain>) => {
     const data = event.data;
     if (data.type === 'progress') {
-      pendingLoad?.onProgress(data.progress);
+      if (!pendingLoad) return;
+      if (data.requestId !== undefined && data.requestId !== pendingLoad.id) return;
+      for (const listener of pendingLoad.progressListeners) {
+        listener(data.progress);
+      }
       return;
     }
     if (data.type === 'ready' && pendingLoad) {
+      if (data.requestId !== undefined && data.requestId !== pendingLoad.id) return;
       clearTimeout(pendingLoad.timer);
       const resolve = pendingLoad.resolve;
       pendingLoad = null;
@@ -77,10 +94,13 @@ export function createLocalEngine(options: EngineOptions): LocalEngine {
       return;
     }
     if (data.type === 'token') {
-      pendingGenerate?.onToken(data.text);
+      if (!pendingGenerate) return;
+      if (data.requestId !== undefined && data.requestId !== pendingGenerate.id) return;
+      pendingGenerate.onToken(data.text);
       return;
     }
     if (data.type === 'done' && pendingGenerate) {
+      if (data.requestId !== undefined && data.requestId !== pendingGenerate.id) return;
       clearTimeout(pendingGenerate.timer);
       const resolve = pendingGenerate.resolve;
       pendingGenerate = null;
@@ -88,12 +108,18 @@ export function createLocalEngine(options: EngineOptions): LocalEngine {
       return;
     }
     if (data.type === 'error') {
-      fail(new Error(data.message));
+      const err = new Error(data.message);
+      if (data.requestId !== undefined) {
+        if (pendingLoad?.id === data.requestId) failLoad(err);
+        if (pendingGenerate?.id === data.requestId) failGenerate(err);
+      } else {
+        failAll(err);
+      }
     }
   };
 
   worker.onerror = () => {
-    fail(new Error('local worker failed'));
+    failAll(new Error('local worker failed'));
   };
 
   function send(message: MainToWorker) {
@@ -103,35 +129,61 @@ export function createLocalEngine(options: EngineOptions): LocalEngine {
   return {
     load({ device, dtype, onProgress }) {
       if (settled) return Promise.reject(new Error('local engine disposed'));
-      return new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          fail(new Error('local model load timed out'));
-        }, loadTimeout);
-        pendingLoad = { resolve, reject, onProgress, timer };
-        send({
-          type: 'load',
-          device,
-          dtype,
-          model: options.model,
-          generation,
-          wasmPaths: options.wasmPaths,
-        });
+      if (pendingLoad) {
+        pendingLoad.progressListeners.push(onProgress);
+        return pendingLoad.promise;
+      }
+      const id = nextRequestId++;
+      let resolveRef!: () => void;
+      let rejectRef!: (error: Error) => void;
+      const promise = new Promise<void>((resolve, reject) => {
+        resolveRef = resolve;
+        rejectRef = reject;
       });
+      const timer = setTimeout(() => {
+        if (pendingLoad?.id === id) {
+          failLoad(new Error('local model load timed out'));
+        }
+      }, loadTimeout);
+      pendingLoad = {
+        id,
+        promise,
+        resolve: resolveRef,
+        reject: rejectRef,
+        progressListeners: [onProgress],
+        timer,
+      };
+      send({
+        type: 'load',
+        requestId: id,
+        device,
+        dtype,
+        model: options.model,
+        generation,
+        wasmPaths: options.wasmPaths,
+      });
+      return promise;
     },
     generate({ system, question, onToken }) {
       if (settled) return Promise.reject(new Error('local engine disposed'));
+      if (pendingGenerate) {
+        return Promise.reject(new Error('local generation already in progress'));
+      }
+      const id = nextRequestId++;
       return new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => {
-          fail(new Error('local generation timed out'));
+          if (pendingGenerate?.id === id) {
+            failGenerate(new Error('local generation timed out'));
+          }
         }, generateTimeout);
-        pendingGenerate = { resolve, reject, onToken, timer };
-        send({ type: 'generate', system, question });
+        pendingGenerate = { id, resolve, reject, onToken, timer };
+        send({ type: 'generate', requestId: id, system, question });
       });
     },
     dispose() {
       if (settled) return;
       settled = true;
-      fail(new Error('local engine disposed'));
+      failAll(new Error('local engine disposed'));
       worker.terminate();
     },
   };

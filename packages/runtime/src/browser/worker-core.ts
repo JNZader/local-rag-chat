@@ -63,15 +63,19 @@ export function createWorkerController(
       dtype: message.model.dtype && message.model.dtype !== 'auto' ? message.model.dtype : message.dtype,
       progress_callback: (info: { status: string; progress?: number }) => {
         if (info.status !== 'progress_total') return;
-        post({ type: 'progress', progress: Math.round(info.progress ?? 0) });
+        post({
+          type: 'progress',
+          ...(message.requestId !== undefined ? { requestId: message.requestId } : {}),
+          progress: Math.round(info.progress ?? 0),
+        });
       },
     };
     if (message.model.revision) options.revision = message.model.revision;
     generator = (await lib.pipeline('text-generation', message.model.id, options)) as LocalPipeline;
-    post({ type: 'ready' });
+    post({ type: 'ready', ...(message.requestId !== undefined ? { requestId: message.requestId } : {}) });
   }
 
-  async function generate(system: string, question: string) {
+  async function generate(system: string, question: string, requestId?: number) {
     if (!generator || !generation) throw new Error('local model is not loaded');
     const active = generator;
     const params = generation;
@@ -79,7 +83,7 @@ export function createWorkerController(
     const streamer = lib.createStreamer(active.tokenizer, (text) => {
       if (!text) return;
       streamed += text;
-      post({ type: 'token', text });
+      post({ type: 'token', ...(requestId !== undefined ? { requestId } : {}), text });
     });
     const output = await active(
       [
@@ -98,16 +102,20 @@ export function createWorkerController(
     );
     const text = extractAssistantText(output) || streamed.trim();
     if (!text) throw new Error('empty local answer');
-    post({ type: 'done', text });
+    post({ type: 'done', ...(requestId !== undefined ? { requestId } : {}), text });
   }
 
   return {
     async handle(message) {
       try {
         if (message.type === 'load') await load(message);
-        else await generate(message.system, message.question);
+        else await generate(message.system, message.question, message.requestId);
       } catch (error) {
-        post({ type: 'error', message: workerErrorMessage(error) });
+        post({
+          type: 'error',
+          ...(message.requestId !== undefined ? { requestId: message.requestId } : {}),
+          message: workerErrorMessage(error),
+        });
       }
     },
   };

@@ -342,16 +342,35 @@ export async function runBridge(
       !options.retriever && !options.retrieverFactory
         ? loadEmbeddingsModel(rest, configPath, config)
         : null;
-    const precomputedEmbeddings = embeddingsModel
-      ? buildChunkEmbeddings(corpus, embeddingsModel, tokenizerFromConfig(config))
-      : undefined;
+    const chunkEmbeddingCache = new Map<string, Map<string, Float32Array>>();
+    const chunkEmbeddingsFor = (effectiveConfig: ChatConfig): Map<string, Float32Array> | undefined => {
+      if (!embeddingsModel) return undefined;
+      const key = JSON.stringify({
+        stopwords: effectiveConfig.retriever?.stopwords ?? null,
+        replaceDefaultStopwords: effectiveConfig.retriever?.replaceDefaultStopwords ?? false,
+        minTokenLength: effectiveConfig.retriever?.minTokenLength ?? null,
+        synonyms: effectiveConfig.retriever?.synonyms ?? null,
+      });
+      let cached = chunkEmbeddingCache.get(key);
+      if (!cached) {
+        cached = new Map<string, Float32Array>();
+        const locales = [...new Set(corpus.map((chunk) => chunk.locale))];
+        for (const locale of locales) {
+          const subset = corpus.filter((chunk) => chunk.locale === locale);
+          const vectors = buildChunkEmbeddings(subset, embeddingsModel, tokenizerFromConfig(effectiveConfig, locale));
+          for (const [id, vec] of vectors) cached.set(id, vec);
+        }
+        chunkEmbeddingCache.set(key, cached);
+      }
+      return cached;
+    };
 
     const buildRetriever = async (effectiveConfig: ChatConfig): Promise<Retriever | undefined> => {
       if (options.retrieverFactory) return await options.retrieverFactory(effectiveConfig);
       if (options.retriever) return options.retriever;
-      if (embeddingsModel) {
+      if (embeddingsModel && effectiveConfig.retriever?.hybrid?.enabled !== false) {
         return createHybridRetriever(effectiveConfig, embeddingsModel, {
-          chunkEmbeddings: precomputedEmbeddings,
+          chunkEmbeddings: chunkEmbeddingsFor(effectiveConfig),
         });
       }
       return undefined;
