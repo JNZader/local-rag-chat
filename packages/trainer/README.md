@@ -23,7 +23,10 @@ Optional extras (torch is resolved from the `cu128` index configured in `pyproje
 ```bash
 local-rag-ft dataset     --config rag-chat.config.json --corpus corpus.json --eval-questions eval-questions.json
 local-rag-ft train
-local-rag-ft eval
+local-rag-ft eval [--retrieval-only] [--k N]
+local-rag-ft eval-retrieval [--k N] [--out PATH] [--json]
+local-rag-ft eval-diff <baseline.json> <candidate.json> [--out PATH] [--json]
+local-rag-ft sweep-thresholds [--core-token-floor ...] [--min-cosine-score ...] [--min-hybrid-score ...] [--typo-weight ...] [--prefix-weight ...]
 local-rag-ft gate        [--min-useful N] [--min-useful-ratio R]
 local-rag-ft export-onnx
 HF_TOKEN=... local-rag-ft publish
@@ -43,7 +46,8 @@ Every command accepts `--config`, `--manifest`, `--corpus`, `--eval-questions` a
 | `bridge.py` | runs `local-rag-bridge` over stdin/stdout JSON |
 | `dataset.py` | extractive RAG examples, refusal and greeting examples, held-out split, no teacher model |
 | `train_lora.py` | LoRA SFT, merge |
-| `evaluate.py`, `score.py`, `questions.py` | deterministic rubric over any number of questions |
+| `evaluate.py`, `score.py`, `questions.py` | deterministic rubric, sentence-level citation grounding, slices & multi-turn `priorQuery` |
+| `retrieval_eval.py`, `diff.py`, `sweep.py` | model-free retrieval eval (`Hit@k`, `MRR`, `Recall@k`), paired `eval-diff`, and threshold sweeps |
 | `gate.py`, `pipeline.py` | thresholds and the gate, export, publish sequence |
 | `q4f16.py`, `export_onnx.py` | Transformers.js cache contract, q4 to q4f16, backends |
 | `publish.py`, `bump.py` | Hugging Face upload and model card, manifest update |
@@ -63,4 +67,8 @@ Each example holds the production system prompt (rendered by the bridge), a few 
 - **Optional dev-only LLM judge:** pass `--llm-judge` to `local-rag-ft eval` with `LOCAL_RAG_JUDGE_URL`, `LOCAL_RAG_JUDGE_API_KEY`, and `LOCAL_RAG_JUDGE_MODEL`. Disabled by default; the deterministic CI gate is unchanged.
 - **Baseline benchmark:** run `local-rag-ft benchmark --baseline-preset occ-rag-0.6b-onnx` (or `--baseline-model <id-or-path>`) to compare a baseline against the fine-tuned model and write `benchmark-report.json` and `benchmark-report.md`.
 - **Custom retriever forwarding:** `Bridge.from_project` passes a custom retriever module to `local-rag-bridge prepare --retriever`. It is resolved from the `local-rag-ft --retriever <module.mjs>` flag, then `LOCAL_RAG_RETRIEVER`, then `trainer.bridge.retriever` in the config (relative paths resolve against the config directory), so dataset evaluation and benchmarks use the same retriever as the browser.
+- **Model-free retrieval evaluation:** `local-rag-ft eval-retrieval` (or `local-rag-ft eval --retrieval-only`) runs only `local-rag-bridge prepare` (no LLM) and reports `Hit@1`, `Hit@k`, `MRR`, `Recall@k`, answerable coverage, refusal `abstentionAccuracy`, and `bySlice` breakdowns using optional `relevantChunkIds`, `slice`, and `priorQuery` fields in `eval-questions.json`.
+- **Paired question-by-question diff:** `local-rag-ft eval-diff <baseline.json> <candidate.json>` pairs questions by `id` for both full and retrieval-only reports, listing exact wins, regressions, and `sourceIds` diffs.
+- **Deterministic sentence-level citation grounding:** `score.py` checks lexical and numeric overlap between each sentence and its cited `[n]` passages, recording per-question and aggregate `citationGrounding` metrics without an LLM judge.
+- **Model-free threshold sweep:** `local-rag-ft sweep-thresholds` sweeps `coreTokenFloor`, `minCosineScore`, `minHybridScore`, `typoWeight`, and `prefixWeight` in a single bridge process, reporting ranked configs, the Pareto frontier (answerable quality vs. abstention accuracy), and a recommended `retriever` config snippet.
 - **Hybrid bridge & passage citations:** `Bridge.from_project` automatically forwards `retriever.hybrid.embeddingsPath` via `--embeddings`, and `Rubric.from_project` / `dataset.py` honor `prompt.citationStyle` (`markdown`, `passage`, or `both`).
