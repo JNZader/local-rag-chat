@@ -33,9 +33,10 @@ describe('tokenizer', () => {
   });
 
   it('builds from config: built-in locale stopwords plus consumer ones', () => {
-    const tokenizer = tokenizerFromConfig(config);
-    expect(tokenizer.tokenize('what is the pricing please')).toEqual(['pricing']);
-    expect(tokenizer.tokenize('qué es el pricing')).toEqual(['pricing']);
+    const enTokenizer = tokenizerFromConfig(config, 'en');
+    const esTokenizer = tokenizerFromConfig(config, 'es');
+    expect(enTokenizer.tokenize('what is the pricing please')).toEqual(['pricing']);
+    expect(esTokenizer.tokenize('qué es el pricing')).toEqual(['pricing']);
   });
 
   it('can drop the built-in stopwords', () => {

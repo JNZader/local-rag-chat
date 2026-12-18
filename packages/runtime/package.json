@@ -5,7 +5,7 @@
   "license": "MIT",
   "author": "Javier Zader",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": ["./dist/browser/local-qa.worker.js"],
   "engines": {
     "node": ">=20"
   },

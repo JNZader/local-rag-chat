@@ -35,14 +35,13 @@ export interface PrepareTurnInput {
  */
 export async function prepareTurn(input: PrepareTurnInput): Promise<PreparedTurn> {
   const { config } = input;
+  const locale = asLocale(config, input.locale);
   const retriever = resolveRetriever(config, input.retriever);
-  const greetingTokenizer = retriever.tokenizer ?? tokenizerFromConfig(config);
+  const greetingTokenizer = retriever.tokenizer ?? tokenizerFromConfig(config, locale);
   const marks = sentinels(config);
   if (greetingTokenizer.isGreeting(input.query)) {
     return { kind: 'canned', reason: 'greeting', text: marks.greeting };
   }
-
-  const locale = asLocale(config, input.locale);
   const parsed = input.path && input.parsePath ? input.parsePath(input.path).preferSlug : null;
   const preferSlug = safePreferSlug(parsed);
   const { chunks } = await retriever.retrieve(input.query, input.chunks, locale, {

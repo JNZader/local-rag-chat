@@ -6,7 +6,7 @@ import {
   selectWithSlugCap,
   type Bm25Retriever,
 } from './retrieve.js';
-import { normalizeWord, type Tokenizer } from './text.js';
+import { normalizeWord, tokenizerFromConfig, type Tokenizer } from './text.js';
 import type {
   ChatConfig,
   HybridRetrieverConfig,
@@ -202,6 +202,18 @@ export function createHybridRetriever(
 ): Bm25Retriever {
   const bm25 = createBm25Retriever(config);
   const cfg = { ...DEFAULT_HYBRID_RETRIEVER, ...(config.retriever?.hybrid ?? {}), ...options };
+  if (cfg.fusion !== 'rrf' && cfg.fusion !== 'weighted') {
+    throw new Error("retriever.hybrid.fusion must be 'rrf' or 'weighted'");
+  }
+  const tokenizers = new Map<string, Tokenizer>([[config.locales.default, bm25.tokenizer]]);
+  function tokenizerFor(locale: string): Tokenizer {
+    let cached = tokenizers.get(locale);
+    if (!cached) {
+      cached = tokenizerFromConfig(config, locale);
+      tokenizers.set(locale, cached);
+    }
+    return cached;
+  }
   const topK = config.retriever?.topK ?? DEFAULT_RETRIEVER.topK;
   const maxPerSlug = config.retriever?.maxPerSlug ?? DEFAULT_RETRIEVER.maxPerSlug;
   const cachedVectors = options.chunkEmbeddings ?? null;
@@ -217,9 +229,10 @@ export function createHybridRetriever(
     const limit = retrievalOptions?.topK ?? topK;
     const slugCap = retrievalOptions?.maxPerSlug ?? maxPerSlug;
     const scoped = chunks.filter((chunk) => chunk.locale === locale);
-    const coreTokens = [...new Set(bm25.tokenizer.tokenize(query))];
+    const activeTokenizer = tokenizerFor(locale);
+    const coreTokens = [...new Set(activeTokenizer.tokenize(query))];
     const followUp = isShortFollowUp(query, coreTokens, retrievalOptions?.priorQuery);
-    if (scoped.length === 0 || (coreTokens.length === 0 && !followUp && query.trim().length === 0)) {
+    if (scoped.length === 0 || (coreTokens.length === 0 && !followUp)) {
       return { chunks: [], scored: [], coreTokens, shortcut: null };
     }
 
@@ -236,10 +249,10 @@ export function createHybridRetriever(
       followUp && retrievalOptions?.priorQuery
         ? `${retrievalOptions.priorQuery} ${query}`
         : query;
-    const queryVec = embedText(semanticQuery, embeddings, bm25.tokenizer);
+    const queryVec = embedText(semanticQuery, embeddings, activeTokenizer);
     const chunkVectors =
       cachedVectors ??
-      vectorCache.get(chunks, locale, () => buildChunkEmbeddings(scoped, embeddings, bm25.tokenizer));
+      vectorCache.get(chunks, locale, () => buildChunkEmbeddings(scoped, embeddings, activeTokenizer));
 
     const lexicalScored = lexical.scored ?? lexical.chunks.map((chunk, i) => ({
       chunk,
@@ -252,7 +265,7 @@ export function createHybridRetriever(
     let chunkTokensById: Map<string, Set<string>> | null = null;
     const qualifyingTokens =
       followUp && retrievalOptions?.priorQuery
-        ? [...new Set([...coreTokens, ...bm25.tokenizer.tokenize(retrievalOptions.priorQuery)])]
+        ? [...new Set([...coreTokens, ...activeTokenizer.tokenize(retrievalOptions.priorQuery)])]
         : coreTokens;
 
     const semanticScored: Array<{ chunk: QaChunk; score: number }> = [];
@@ -270,7 +283,7 @@ export function createHybridRetriever(
               const map = new Map<string, Set<string>>();
               for (const item of scoped) {
                 const text = `${item.title} ${item.heading ?? ''} ${item.text}`;
-                map.set(item.id, new Set(bm25.tokenizer.tokenize(text)));
+                map.set(item.id, new Set(activeTokenizer.tokenize(text)));
               }
               return map;
             });

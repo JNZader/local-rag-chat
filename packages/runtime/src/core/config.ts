@@ -106,6 +106,9 @@ export function parseChatConfig(value: unknown): ChatConfig {
       if (typeof hybrid.semanticLexicalFloor === 'number' && hybrid.semanticLexicalFloor > 1) {
         throw new ConfigError('retriever.hybrid.semanticLexicalFloor must be <= 1');
       }
+      if (hybrid.fusion !== undefined && hybrid.fusion !== 'rrf' && hybrid.fusion !== 'weighted') {
+        throw new ConfigError("retriever.hybrid.fusion must be 'rrf' or 'weighted'");
+      }
     }
     if (retriever.fallback !== undefined) {
       const fallback = retriever.fallback;

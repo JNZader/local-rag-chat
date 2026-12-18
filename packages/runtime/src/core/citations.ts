@@ -26,21 +26,31 @@ export interface CitationGroundingReport {
   groundingRate: number;
 }
 
+const FENCED_CODE = /```[\s\S]*?```/g;
 const CODE_SPAN = /`[^`]*`/g;
+const CODE_SEGMENT = /(```[\s\S]*?```|`[^`]*`)/g;
 const PASSAGE_CITE = /\[(\d+)\](?!\()/g;
 const MD_LINK = /\[([^\]]+)\]\([^)]+\)/g;
 const NUMBER_RE = /\b\d[\d.,]*\b/g;
 const GROUNDING_STOPWORDS = new Set([
   ...(DEFAULT_STOPWORDS.en ?? []),
   ...(DEFAULT_STOPWORDS.es ?? []),
+  'but', 'not', 'can', 'will', 'would', 'could', 'should', 'into', 'onto', 'over', 'under',
+  'also', 'just', 'very', 'more', 'most', 'some', 'such', 'than', 'then', 'them', 'they',
+  'their', 'there', 'these', 'those', 'been', 'being', 'were',
+  'pero', 'mas', 'muy', 'sin', 'esto', 'eso', 'esta', 'este', 'ese', 'esa',
 ]);
+
+function stripCode(text: string): string {
+  return text.replace(FENCED_CODE, '').replace(CODE_SPAN, '');
+}
 
 /**
  * Extracts numeric passage citations like [1] or [2] from an answer,
  * ignoring inline code spans and markdown links like [1](https://...).
  */
 export function extractPassageCitations(answer: string): number[] {
-  const withoutCode = answer.replace(CODE_SPAN, '');
+  const withoutCode = stripCode(answer);
   const seen = new Set<number>();
   const cited: number[] = [];
   for (const match of withoutCode.matchAll(PASSAGE_CITE)) {
@@ -69,19 +79,26 @@ export function validatePassageCitations(
 
 /** Strips out-of-range numeric passage citations like [9] when only 3 chunks were retrieved. */
 export function filterUngroundedCitations(answer: string, chunkCount: number): string {
-  const stripped = answer.replace(PASSAGE_CITE, (full, rawId: string) => {
-    const id = Number(rawId);
-    return Number.isInteger(id) && id >= 1 && id <= chunkCount ? full : '';
-  });
-  return stripped
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ ([.,;:!?])/g, '$1')
-    .replace(/[ \t]+$/gm, '')
-    .trim();
+  const segments = answer.split(CODE_SEGMENT);
+  const rebuilt = segments
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+      return segment
+        .replace(PASSAGE_CITE, (full, rawId: string) => {
+          const id = Number(rawId);
+          return Number.isInteger(id) && id >= 1 && id <= chunkCount ? full : '';
+        })
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/ ([.,;:!?])/g, '$1')
+        .replace(/[ \t]+$/gm, '');
+    })
+    .join('');
+  return rebuilt.trim();
 }
 
 function groundingTokens(text: string): Set<string> {
   const cleaned = text
+    .replace(FENCED_CODE, ' ')
     .replace(CODE_SPAN, ' ')
     .replace(MD_LINK, '$1')
     .replace(PASSAGE_CITE, ' ')
@@ -97,7 +114,11 @@ function groundingTokens(text: string): Set<string> {
 }
 
 function groundingNumbers(text: string): string[] {
-  const cleaned = text.replace(CODE_SPAN, ' ').replace(MD_LINK, '$1').replace(PASSAGE_CITE, ' ');
+  const cleaned = text
+    .replace(FENCED_CODE, ' ')
+    .replace(CODE_SPAN, ' ')
+    .replace(MD_LINK, '$1')
+    .replace(PASSAGE_CITE, ' ');
   return [...new Set(cleaned.match(NUMBER_RE) ?? [])];
 }
 
@@ -110,7 +131,7 @@ export function checkCitationGrounding(
   chunks: readonly Pick<QaChunk, 'title' | 'heading' | 'text'>[],
   minOverlap = 0.2
 ): CitationGroundingReport {
-  const withoutCode = answer.replace(CODE_SPAN, '');
+  const withoutCode = stripCode(answer);
   const sentences = withoutCode
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
@@ -144,7 +165,7 @@ export function checkCitationGrounding(
       }
       const overlap = sentTokens.size > 0 ? matched / sentTokens.size : 1;
       const missingNumbers =
-        sentNumbers.length > 0 && sentNumbers.every((num) => !chunk.numbers.has(num));
+        sentNumbers.length > 0 && sentNumbers.some((num) => !chunk.numbers.has(num));
       if (missingNumbers) {
         checks.push({ sentence, passageId: id, grounded: false, overlap, reason: 'number-mismatch' });
         sentenceGrounded = false;

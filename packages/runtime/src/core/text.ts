@@ -63,8 +63,17 @@ export function createTokenizer(options: TokenizerOptions = {}): Tokenizer {
       list.map(normalizeWord).filter((entry) => entry.length > 0)
     );
   }
-  const greetings = new Set<string>();
-  for (const word of options.greetingWords ?? []) greetings.add(normalize(word));
+  const greetingWords = new Set<string>();
+  const greetingPhrases: string[][] = [];
+  for (const entry of options.greetingWords ?? []) {
+    const parts = normalize(entry)
+      .replace(/[^a-z0-9]+/g, ' ')
+      .split(' ')
+      .filter((part) => part.length > 0);
+    if (parts.length === 1) greetingWords.add(parts[0]!);
+    else if (parts.length > 1) greetingPhrases.push(parts);
+  }
+  greetingPhrases.sort((left, right) => right.length - left.length);
   const genericTitleTokens = new Set<string>();
   for (const word of options.genericTitleTokens ?? []) genericTitleTokens.add(normalizeWord(word));
 
@@ -96,12 +105,33 @@ export function createTokenizer(options: TokenizerOptions = {}): Tokenizer {
       .filter((token) => token.length > 0);
     if (tokens.length === 0) return false;
     let sawGreeting = false;
-    for (const token of tokens) {
-      if (greetings.has(token)) {
+    let index = 0;
+    while (index < tokens.length) {
+      let matchedPhrase = 0;
+      for (const phrase of greetingPhrases) {
+        if (index + phrase.length > tokens.length) continue;
+        let ok = true;
+        for (let offset = 0; offset < phrase.length; offset += 1) {
+          if (tokens[index + offset] !== phrase[offset]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          matchedPhrase = phrase.length;
+          break;
+        }
+      }
+      if (matchedPhrase > 0) {
         sawGreeting = true;
+        index += matchedPhrase;
         continue;
       }
-      if (token.length < 3) continue;
+      if (greetingWords.has(tokens[index]!)) {
+        sawGreeting = true;
+        index += 1;
+        continue;
+      }
       return false;
     }
     return sawGreeting;
@@ -125,16 +155,23 @@ function defaultsFor(table: Record<string, readonly string[]>, locales: string[]
  * lists exist for a few languages and are looked up from `locales.supported`;
  * consumer lists are added on top (or replace them).
  */
-export function tokenizerFromConfig(config: ChatConfig): Tokenizer {
+export function tokenizerFromConfig(config: ChatConfig, locale?: string): Tokenizer {
   const retriever = config.retriever ?? {};
-  const locales = config.locales.supported;
-  const custom = flatten(retriever.stopwords, locales);
+  const activeLocale = locale && locale.trim() ? locale : config.locales.default;
+  const stopwordLocales = [activeLocale];
+  const custom = flatten(retriever.stopwords, stopwordLocales);
+  const defaultStopwords = defaultsFor(DEFAULT_STOPWORDS, stopwordLocales);
+  const fallbackStopwords =
+    defaultStopwords.length > 0
+      ? defaultStopwords
+      : defaultsFor(DEFAULT_STOPWORDS, [config.locales.default]);
   const stopwords = retriever.replaceDefaultStopwords
     ? custom
-    : [...defaultsFor(DEFAULT_STOPWORDS, locales), ...custom];
+    : [...fallbackStopwords, ...custom];
+  const greetingLocales = config.locales.supported;
   const greetingWords = [
-    ...defaultsFor(DEFAULT_GREETING_WORDS, locales),
-    ...flatten(config.greeting?.words, locales),
+    ...defaultsFor(DEFAULT_GREETING_WORDS, greetingLocales),
+    ...flatten(config.greeting?.words, greetingLocales),
   ];
   return createTokenizer({
     stopwords,

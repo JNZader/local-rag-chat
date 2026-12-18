@@ -18,8 +18,8 @@ export const DEFAULT_STOPWORDS: Record<string, readonly string[]> = {
 };
 
 export const DEFAULT_GREETING_WORDS: Record<string, readonly string[]> = {
-  es: ['hola', 'holis', 'buenas', 'buen', 'tardes', 'dias', 'noches', 'que', 'tal'],
-  en: ['hello', 'hey', 'hi', 'good', 'morning', 'afternoon', 'evening', 'there'],
+  es: ['hola', 'holis', 'buenas', 'buen', 'buenos', 'tardes', 'dias', 'noches', 'que tal', 'como estas'],
+  en: ['hello', 'hey', 'hi', 'morning', 'afternoon', 'evening', 'good morning', 'good afternoon', 'good evening', 'hi there', 'hello there', 'hey there'],
 };
 
 export const DEFAULT_LOCALE_NAMES: Record<string, string> = {

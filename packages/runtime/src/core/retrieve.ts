@@ -47,10 +47,6 @@ const FOLLOW_UP_MARKERS = new Set([
   'it', 'its', 'that', 'this', 'they', 'them', 'those', 'these',
 ]);
 const FOLLOW_UP_STARTERS = new Set(['y', 'and', 'pero', 'but']);
-const FOLLOW_UP_INTERROGATIVES = new Set([
-  'como', 'donde', 'cuando', 'cual', 'cuales', 'cuanto', 'cuanta', 'quien',
-  'how', 'what', 'where', 'when', 'why', 'which', 'who',
-]);
 const FOLLOW_UP_PREFIXES = [
   'what about ', 'how about ', 'tell me more', 'and what ', 'and how ',
   'que hay de ', 'y sobre ', 'contame mas', 'cuentame mas',
@@ -85,9 +81,6 @@ export function isShortFollowUp(
     if (raw.some((word) => FOLLOW_UP_MARKERS.has(word))) return true;
     const joined = raw.join(' ');
     if (FOLLOW_UP_PREFIXES.some((prefix) => joined.startsWith(prefix))) return true;
-    if (coreTokens.length === 1 && raw.length >= 2 && raw.some((word) => FOLLOW_UP_INTERROGATIVES.has(word))) {
-      return true;
-    }
   }
   return false;
 }
@@ -250,7 +243,16 @@ function pairProximityWeight(
  * for genuine short follow-ups), so topic shifts still abstain.
  */
 export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
-  const tokenizer = tokenizerFromConfig(config);
+  const defaultTokenizer = tokenizerFromConfig(config, config.locales.default);
+  const tokenizers = new Map<string, Tokenizer>([[config.locales.default, defaultTokenizer]]);
+  function tokenizerFor(locale: string): Tokenizer {
+    let cached = tokenizers.get(locale);
+    if (!cached) {
+      cached = tokenizerFromConfig(config, locale);
+      tokenizers.set(locale, cached);
+    }
+    return cached;
+  }
   const settings = config.retriever ?? {};
   const topK = settings.topK ?? DEFAULT_RETRIEVER.topK;
   const floor = settings.coreTokenFloor ?? DEFAULT_RETRIEVER.coreTokenFloor;
@@ -282,7 +284,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
   const cache = new CorpusIndexCache<LocaleIndex>();
 
   function indexFor(chunks: readonly QaChunk[], locale: string): LocaleIndex {
-    return cache.get(chunks, locale, () => buildLocaleIndex(chunks, locale, tokenizer));
+    return cache.get(chunks, locale, () => buildLocaleIndex(chunks, locale, tokenizerFor(locale)));
   }
 
   function prefixExpansions(token: string, index: LocaleIndex): string[] {
@@ -426,8 +428,8 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
 
       let multiplier = 1;
       if (preferSlug !== null && entry.chunk.slug === preferSlug) multiplier *= preferBoost;
-      multiplier *= kindBoosts[entry.chunk.kind] ?? 1;
-      multiplier *= slugBoosts[entry.chunk.slug] ?? 1;
+      multiplier *= Object.hasOwn(kindBoosts, entry.chunk.kind) ? (kindBoosts[entry.chunk.kind] ?? 1) : 1;
+      multiplier *= Object.hasOwn(slugBoosts, entry.chunk.slug) ? (slugBoosts[entry.chunk.slug] ?? 1) : 1;
       return { chunk: entry.chunk, qualified, score: score * multiplier };
     });
 
@@ -477,7 +479,8 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     locale: string,
     options?: RetrievalOptions
   ): RetrievalResult {
-    const orderedQueryTokens = tokenizer.tokenize(query);
+    const activeTokenizer = tokenizerFor(locale);
+    const orderedQueryTokens = activeTokenizer.tokenize(query);
     const coreTokens = [...new Set(orderedQueryTokens)];
     const limit = options?.topK ?? topK;
     const slugCap = options?.maxPerSlug ?? maxPerSlug;
@@ -488,7 +491,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     if (index.documents.length === 0) return empty;
 
     const priorTokens = options?.priorQuery
-      ? [...new Set(tokenizer.tokenize(options.priorQuery))].filter(
+      ? [...new Set(activeTokenizer.tokenize(options.priorQuery))].filter(
           (token) => !coreTokens.includes(token)
         )
       : [];
@@ -497,8 +500,8 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     if (qualifyingTokens.length === 0) return empty;
 
     const scoringTokens = [
-      ...tokenizer.expand(coreTokens, 1),
-      ...tokenizer.expand(priorTokens, coreTokens.length === 0 ? 1 : priorWeight),
+      ...activeTokenizer.expand(coreTokens, 1),
+      ...activeTokenizer.expand(priorTokens, coreTokens.length === 0 ? 1 : priorWeight),
     ];
     const preferSlug = options?.preferSlug ?? null;
 
@@ -555,7 +558,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     };
   }
 
-  return { tokenizer, retrieve };
+  return { tokenizer: defaultTokenizer, retrieve };
 }
 
 /** Default retriever factory (zero-dependency BM25). */
