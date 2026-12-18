@@ -166,3 +166,131 @@ def test_bridge_passes_embeddings_flag_for_hybrid_parity(project, tmp_path):
     assert items[0]["chunks"][0]["slug"] == "widgets"
     assert items[1]["kind"] == "canned"
     assert items[1]["reason"] == "no-evidence"
+
+
+def record_flags_bridge(tmp_path: Path) -> tuple[list[str], Path]:
+    log = tmp_path / "argv.json"
+    command = fake_bridge(
+        tmp_path,
+        f"""
+        import json, sys
+        json.dump(sys.argv[1:], open({str(log)!r}, "w"))
+        payload = json.load(sys.stdin)
+        json.dump({{"items": [{{"id": i["id"], "kind": "canned", "reason": "no-evidence", "text": "T", "chunks": []}} for i in payload["items"]]}}, sys.stdout)
+        """,
+    )
+    return command, log
+
+
+def test_prepare_forwards_explicit_retriever_path(tmp_path):
+    command, log = record_flags_bridge(tmp_path)
+    module = tmp_path / "custom-retriever.mjs"
+    module.write_text("export default {}")
+    Bridge(command, tmp_path / "cfg.json", tmp_path / "corpus.json", retriever_path=module).prepare([{"id": "a", "query": "x"}])
+    flags = json.loads(log.read_text())
+    assert flags[flags.index("--retriever") + 1] == str(module)
+
+
+def test_prepare_omits_retriever_flag_by_default(tmp_path):
+    command, log = record_flags_bridge(tmp_path)
+    Bridge(command, tmp_path / "cfg.json", tmp_path / "corpus.json").prepare([{"id": "a", "query": "x"}])
+    assert "--retriever" not in json.loads(log.read_text())
+
+
+def write_config(project, trainer):
+    data = json.loads(project.config_path.read_text())
+    data["trainer"] = trainer
+    project.config_path.write_text(json.dumps(data))
+    return type(project).load(
+        config_path=project.config_path,
+        manifest_path=project.manifest_path,
+        corpus_path=project.corpus_path,
+        eval_questions_path=project.eval_questions_path,
+        workdir=project.workdir,
+    )
+
+
+def test_from_project_resolves_retriever_from_config_relative_to_config_dir(project, monkeypatch):
+    from local_rag_ft.bridge import RETRIEVER_ENV
+
+    monkeypatch.delenv(RETRIEVER_ENV, raising=False)
+    configured = write_config(project, {"bridge": {"retriever": "retrievers/orama.mjs"}})
+    bridge = Bridge.from_project(configured)
+    assert bridge.retriever_path == (project.config_path.parent / "retrievers" / "orama.mjs").resolve()
+
+
+def test_retriever_resolution_order(project, monkeypatch, tmp_path):
+    from local_rag_ft.bridge import RETRIEVER_ENV, resolve_retriever_module
+
+    configured = write_config(project, {"bridge": {"retriever": "from-config.mjs"}})
+    monkeypatch.delenv(RETRIEVER_ENV, raising=False)
+    assert resolve_retriever_module(configured).name == "from-config.mjs"
+    monkeypatch.setenv(RETRIEVER_ENV, str(tmp_path / "from-env.mjs"))
+    assert resolve_retriever_module(configured) == (tmp_path / "from-env.mjs").resolve()
+    assert resolve_retriever_module(configured, tmp_path / "from-flag.mjs") == (tmp_path / "from-flag.mjs").resolve()
+    monkeypatch.delenv(RETRIEVER_ENV, raising=False)
+    assert resolve_retriever_module(project) is None
+    bad = write_config(project, {"bridge": {"retriever": 3}})
+    with pytest.raises(BridgeError, match="retriever must be a path"):
+        resolve_retriever_module(bad)
+
+
+def test_cli_retriever_flag_reaches_eval_bridge(project, monkeypatch, tmp_path):
+    from local_rag_ft import cli
+    from local_rag_ft.bridge import RETRIEVER_ENV
+
+    monkeypatch.delenv(RETRIEVER_ENV, raising=False)
+    seen = {}
+
+    def fake_eval(proj, **kwargs):
+        seen["path"] = Bridge.from_project(proj).retriever_path
+        return {"useful": 0}
+
+    monkeypatch.setattr("local_rag_ft.evaluate.run_eval", fake_eval)
+    monkeypatch.setattr("local_rag_ft.evaluate.write_report", lambda *a, **k: None)
+    module = tmp_path / "cli-retriever.mjs"
+    code = cli.main(
+        [
+            "eval",
+            "--config", str(project.config_path),
+            "--manifest", str(project.manifest_path),
+            "--corpus", str(project.corpus_path),
+            "--eval-questions", str(project.eval_questions_path),
+            "--workdir", str(project.workdir),
+            "--retriever", str(module),
+        ]
+    )
+    assert code == 0
+    assert seen["path"] == module.resolve()
+
+
+CUSTOM_RETRIEVER = """
+export function createRetriever() {
+  return {
+    async retrieve(query, chunks, locale) {
+      const hit = chunks.find((c) => c.locale === locale && c.slug === 'gadgets');
+      return { chunks: query.includes('custompick') && hit ? [hit] : [], coreTokens: [], shortcut: null };
+    },
+  };
+}
+"""
+
+
+class TestRetrieverForwardingRealBridge:
+    @pytest.mark.bridge
+    def test_config_retriever_changes_prepare_through_the_node_bridge(self, project, built_bridge, monkeypatch):
+        from local_rag_ft.bridge import RETRIEVER_ENV
+
+        monkeypatch.delenv(RETRIEVER_ENV, raising=False)
+        module = project.config_path.parent / "custom-retriever.mjs"
+        module.write_text(CUSTOM_RETRIEVER)
+        request = [{"id": "q", "query": "custompick", "locale": "en", "path": "/"}]
+        default = Bridge(["node", str(built_bridge)], project.config_path, project.corpus_path)
+        assert default.prepare(request)[0]["kind"] == "canned"
+
+        configured = write_config(project, {"bridge": {"retriever": "custom-retriever.mjs"}})
+        custom = Bridge.from_project(configured)
+        custom.command = ["node", str(built_bridge)]
+        item = custom.prepare(request)[0]
+        assert item["kind"] == "generate"
+        assert item["chunks"][0]["slug"] == "gadgets"

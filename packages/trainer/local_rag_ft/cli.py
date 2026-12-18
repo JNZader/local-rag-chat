@@ -26,6 +26,10 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--corpus", default="corpus.json", help="retrieval corpus")
     common.add_argument("--eval-questions", default="eval-questions.json", help="fixed evaluation questions")
     common.add_argument("--workdir", default="artifacts", help="where datasets, models and reports go")
+    common.add_argument(
+        "--retriever",
+        help="custom retriever module (.mjs) forwarded to local-rag-bridge prepare --retriever",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -246,11 +250,22 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    from local_rag_ft.bridge import RETRIEVER_ENV
+
+    previous = os.environ.get(RETRIEVER_ENV)
+    if getattr(args, "retriever", None):
+        # Every command that builds a Bridge.from_project picks this up.
+        os.environ[RETRIEVER_ENV] = str(Path(args.retriever).resolve())
     try:
         return HANDLERS[args.command](args)
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if previous is None:
+            os.environ.pop(RETRIEVER_ENV, None)
+        else:
+            os.environ[RETRIEVER_ENV] = previous
 
 
 if __name__ == "__main__":
