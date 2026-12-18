@@ -1,6 +1,7 @@
 import { asLocale, sentinels } from './config.js';
 import { buildQuestion, buildSystemPrompt, safePreferSlug } from './prompt.js';
-import { createRetriever, type Retriever } from './retrieve.js';
+import { resolveRetriever, type Retriever } from './retrieve.js';
+import { tokenizerFromConfig } from './text.js';
 import type { ChatConfig, HistoryEntry, PathParser, PreparedTurn, QaChunk } from './types.js';
 
 /** Latest user turn already on screen. The question being sent is not included. */
@@ -33,9 +34,10 @@ export interface PrepareTurnInput {
  */
 export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
   const { config } = input;
-  const retriever = input.retriever ?? createRetriever(config);
+  const retriever = resolveRetriever(config, input.retriever);
+  const greetingTokenizer = retriever.tokenizer ?? tokenizerFromConfig(config);
   const marks = sentinels(config);
-  if (retriever.tokenizer.isGreeting(input.query)) {
+  if (greetingTokenizer.isGreeting(input.query)) {
     return { kind: 'canned', reason: 'greeting', text: marks.greeting };
   }
 

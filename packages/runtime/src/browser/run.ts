@@ -3,7 +3,7 @@ import { asLocale } from '../core/config.js';
 import { filterUngroundedLinks } from '../core/links.js';
 import { prepareTurn } from '../core/prepare.js';
 import { sourceList } from '../core/prompt.js';
-import { createRetriever } from '../core/retrieve.js';
+import { resolveRetriever, type Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
 import type { LocalGenerator } from './contract.js';
 
@@ -25,6 +25,8 @@ export interface RunLocalAnswerInput {
   locale: string;
   path: string;
   onToken: (text: string) => void;
+  /** Optional custom retriever (defaults to built-in BM25). */
+  retriever?: Retriever;
 }
 
 /**
@@ -44,7 +46,7 @@ export async function runLocalAnswer(input: RunLocalAnswerInput): Promise<LocalR
     path: input.path,
     chunks,
     parsePath: input.parsePath,
-    retriever: createRetriever(config),
+    retriever: resolveRetriever(config, input.retriever),
   });
 
   if (prepared.kind === 'canned') {

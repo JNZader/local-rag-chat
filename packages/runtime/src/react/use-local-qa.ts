@@ -1,4 +1,5 @@
 import { useCallback, useReducer, useRef, useState } from 'react';
+import type { Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
 import { isModelCached, type LocalProbe, probeLocalBackend } from '../browser/capabilities.js';
 import type { LocalEngine } from '../browser/contract.js';
@@ -41,6 +42,8 @@ export interface UseLocalQaConfig {
   probe?: () => Promise<LocalProbe>;
   /** Replaces the Cache API lookup. Mainly a test seam. */
   isCached?: (dtype: LocalDtype) => Promise<boolean>;
+  /** Optional custom retriever (e.g. hybrid or Orama adapter). */
+  retriever?: Retriever;
 }
 
 function disposed(error: unknown): boolean {
@@ -188,6 +191,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
           priorQuery: context.priorQuery,
           locale: context.locale,
           path: context.path,
+          retriever: current.retriever,
           onToken: (text) => {
             setTurns((previous) =>
               previous.map((turn) =>

@@ -1,15 +1,31 @@
 import { DEFAULT_RETRIEVER } from './defaults.js';
 import { normalizeWord, type Tokenizer, tokenizerFromConfig } from './text.js';
-import type { ChatConfig, QaChunk, RetrievalOptions, RetrievalResult } from './types.js';
+import type {
+  ChatConfig,
+  QaChunk,
+  RetrievalOptions,
+  RetrievalResult,
+  ScoredChunk,
+} from './types.js';
 
+/**
+ * Pluggable retrieval contract. Custom implementations (e.g. Orama hybrid,
+ * vector search, static embeddings) only need to implement `retrieve`.
+ * When `tokenizer` is omitted, `prepareTurn` falls back to the config tokenizer
+ * for greeting detection.
+ */
 export interface Retriever {
-  tokenizer: Tokenizer;
+  readonly tokenizer?: Tokenizer;
   retrieve(
     query: string,
     chunks: readonly QaChunk[],
     locale: string,
     options?: RetrievalOptions
   ): RetrievalResult;
+}
+
+export interface Bm25Retriever extends Retriever {
+  readonly tokenizer: Tokenizer;
 }
 
 function titleText(chunk: QaChunk): string {
@@ -30,7 +46,7 @@ function haystack(chunk: QaChunk): string {
  * of the CURRENT question's tokens, so neither prior context nor ubiquitous
  * tokens alone can rescue an unrelated chunk.
  */
-export function createRetriever(config: ChatConfig): Retriever {
+export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
   const tokenizer = tokenizerFromConfig(config);
   const settings = config.retriever ?? {};
   const topK = settings.topK ?? DEFAULT_RETRIEVER.topK;
@@ -57,7 +73,8 @@ export function createRetriever(config: ChatConfig): Retriever {
   ): RetrievalResult {
     const scoped = chunks.filter((chunk) => chunk.locale === locale);
     const coreTokens = [...new Set(tokenizer.tokenize(query))];
-    const empty: RetrievalResult = { chunks: [], coreTokens, shortcut: null };
+    const limit = options?.topK ?? topK;
+    const empty: RetrievalResult = { chunks: [], scored: [], coreTokens, shortcut: null };
     if (coreTokens.length === 0 || scoped.length === 0) return empty;
 
     const priorTokens = options?.priorQuery
@@ -118,11 +135,12 @@ export function createRetriever(config: ChatConfig): Retriever {
       return { chunk: entry.chunk, qualified, score: score * multiplier };
     });
 
-    const ranked = scored
+    const rankedEntries: ScoredChunk[] = scored
       .filter((entry) => entry.qualified && entry.score > 0)
       .sort((left, right) => right.score - left.score)
-      .slice(0, topK)
-      .map((entry) => entry.chunk);
+      .slice(0, limit)
+      .map((entry) => ({ chunk: entry.chunk, score: entry.score }));
+    const ranked = rankedEntries.map((entry) => entry.chunk);
 
     for (const shortcut of shortcuts) {
       if (!coreTokens.some((token) => shortcut.triggerSet.has(token))) continue;
@@ -137,13 +155,30 @@ export function createRetriever(config: ChatConfig): Retriever {
         const heading = titleText(chunk).toLowerCase();
         return needles.some((needle) => heading.includes(needle));
       });
-      if (match) return { chunks: [match], coreTokens, shortcut: shortcut.id };
+      if (match) {
+        return {
+          chunks: [match],
+          scored: [{ chunk: match, score: 1 }],
+          coreTokens,
+          shortcut: shortcut.id,
+        };
+      }
     }
 
-    return { chunks: ranked, coreTokens, shortcut: null };
+    return { chunks: ranked, scored: rankedEntries, coreTokens, shortcut: null };
   }
 
   return { tokenizer, retrieve };
+}
+
+/** Default retriever factory (zero-dependency BM25). */
+export function createRetriever(config: ChatConfig): Bm25Retriever {
+  return createBm25Retriever(config);
+}
+
+/** Returns `custom` when provided, otherwise builds the default BM25 retriever. */
+export function resolveRetriever(config: ChatConfig, custom?: Retriever): Retriever {
+  return custom ?? createRetriever(config);
 }
 
 /** One-shot convenience wrapper. Prefer `createRetriever` when answering many queries. */

@@ -175,11 +175,20 @@ export interface SourceRef {
 export type RetrievalOptions = {
   preferSlug?: string | null;
   priorQuery?: string | null;
+  /** Optional per-query override for the number of returned chunks. */
+  topK?: number;
 };
+
+export interface ScoredChunk {
+  chunk: QaChunk;
+  score: number;
+}
 
 /** What retrieval produced for one query. */
 export interface RetrievalResult {
   chunks: QaChunk[];
+  /** Optional ranked scores aligned with `chunks`. */
+  scored?: ScoredChunk[];
   /** Tokens of the current question after stopword removal and stemming. */
   coreTokens: string[];
   /** True when a shortcut rule produced the result instead of ranking. */

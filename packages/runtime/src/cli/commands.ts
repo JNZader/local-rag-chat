@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseChatConfig, asLocale } from '../core/config.js';
 import { createPathParser } from '../core/path.js';
 import { prepareTurn } from '../core/prepare.js';
 import { buildQuestion, buildSystemPrompt, safePreferSlug } from '../core/prompt.js';
-import { createRetriever } from '../core/retrieve.js';
+import { resolveRetriever, type Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk } from '../core/types.js';
 
 export class BridgeError extends Error {
@@ -86,12 +88,17 @@ export function renderCommand(config: ChatConfig, payload: unknown): { items: Re
 }
 
 /** Same gates the browser applies: greeting, retrieval floor, grounded prompt. */
+export interface PrepareCommandOptions {
+  retriever?: Retriever;
+}
+
 export function prepareCommand(
   config: ChatConfig,
   corpus: readonly QaChunk[],
-  payload: unknown
+  payload: unknown,
+  options: PrepareCommandOptions = {}
 ): { items: PrepareItemOutput[] } {
-  const retriever = createRetriever(config);
+  const retriever = resolveRetriever(config, options.retriever);
   const parsePath = pathParserFor(config);
   const output = items(payload, 'prepare').map((item): PrepareItemOutput => {
     const locale = asLocale(config, typeof item.locale === 'string' ? item.locale : null);
@@ -119,7 +126,7 @@ export function prepareCommand(
   return { items: output };
 }
 
-export const USAGE = `usage: local-rag-bridge <render|prepare> --config <rag-chat.config.json> [--corpus <corpus.json>]
+export const USAGE = `usage: local-rag-bridge <render|prepare> --config <rag-chat.config.json> [--corpus <corpus.json>] [--retriever <module.mjs>]
 
 Reads a JSON request on stdin and writes a JSON response on stdout.
 
@@ -155,8 +162,44 @@ export interface BridgeResult {
   stderr: string;
 }
 
+export interface BridgeRunOptions {
+  retriever?: Retriever;
+}
+
+function isRetrieverLike(value: unknown): value is Retriever {
+  return isRecord(value) && typeof value.retrieve === 'function';
+}
+
+export async function loadCustomRetriever(modulePath: string, config: ChatConfig): Promise<Retriever> {
+  const url = pathToFileURL(resolve(modulePath)).href;
+  let mod: Record<string, unknown>;
+  try {
+    mod = (await import(url)) as Record<string, unknown>;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new BridgeError(`cannot load retriever ${modulePath}: ${reason}`);
+  }
+  const factory =
+    typeof mod.createRetriever === 'function'
+      ? mod.createRetriever
+      : typeof mod.default === 'function'
+        ? mod.default
+        : null;
+  const candidate = factory ? await (factory as (c: ChatConfig) => unknown)(config) : mod.default;
+  if (!isRetrieverLike(candidate)) {
+    throw new BridgeError(
+      `retriever module ${modulePath} must export createRetriever(config) or a default Retriever`
+    );
+  }
+  return candidate;
+}
+
 /** Pure entry point: argv and the stdin text in, stdout/stderr text and exit code out. */
-export function runBridge(argv: readonly string[], stdin: () => string): BridgeResult {
+export function runBridge(
+  argv: readonly string[],
+  stdin: () => string,
+  options: BridgeRunOptions = {}
+): BridgeResult {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     return { exitCode: command ? 0 : 1, stdout: command ? USAGE : '', stderr: command ? '' : USAGE };
@@ -182,11 +225,36 @@ export function runBridge(argv: readonly string[], stdin: () => string): BridgeR
     const corpus = readCorpus(readJsonFile(corpusPath, 'corpus'));
     return {
       exitCode: 0,
-      stdout: `${JSON.stringify(prepareCommand(config, corpus, payload))}\n`,
+      stdout: `${JSON.stringify(prepareCommand(config, corpus, payload, { retriever: options.retriever }))}\n`,
       stderr: '',
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { exitCode: 1, stdout: '', stderr: `${JSON.stringify({ error: message })}\n` };
   }
+}
+
+/** Async entry point supporting `--retriever <module.mjs>` for custom retriever parity. */
+export async function runBridgeAsync(
+  argv: readonly string[],
+  stdin: () => string,
+  options: BridgeRunOptions = {}
+): Promise<BridgeResult> {
+  const [command, ...rest] = argv;
+  if (command === 'prepare' && !options.retriever) {
+    try {
+      const retrieverPath = flag(rest, '--retriever');
+      if (retrieverPath) {
+        const configPath = flag(rest, '--config');
+        if (!configPath) throw new BridgeError('missing --config');
+        const config = parseChatConfig(readJsonFile(configPath, 'config'));
+        const retriever = await loadCustomRetriever(retrieverPath, config);
+        return runBridge(argv, stdin, { retriever });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { exitCode: 1, stdout: '', stderr: `${JSON.stringify({ error: message })}\n` };
+    }
+  }
+  return runBridge(argv, stdin, options);
 }
