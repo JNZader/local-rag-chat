@@ -232,3 +232,141 @@ def faithfulness_breakdown(
         overall["total"] += 1
         overall[verdict] += 1
     return {"answered": answered, "refused": refused, "overall": overall}
+
+_GROUNDING_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "your", "you", "what", "how", "where", "when", "which", "who",
+    "why", "does", "did", "have", "has", "about", "from", "that", "this", "are", "was", "were",
+    "been", "can", "will", "not", "but", "into", "than", "then", "also", "more", "some", "such",
+    "que", "cual", "cuales", "como", "donde", "cuando", "los", "las", "una", "unos", "unas",
+    "del", "son", "por", "con", "para", "sobre", "sus", "tiene", "tienen", "hace", "era", "pero",
+    "mas", "muy", "sin", "esto", "eso", "esta", "este", "ese", "esa",
+})
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+GROUNDING_NUM_RE = re.compile(r"\b\d[\d.,]*\b")
+GROUNDING_WORD_RE = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
+
+
+def _grounding_tokens(text: str) -> set[str]:
+    cleaned = _CODE_SPAN_RE.sub(" ", text)
+    cleaned = LINK.sub(r"\1", cleaned)
+    cleaned = _PASSAGE_CITE_RE.sub(" ", cleaned)
+    norm = normalize(cleaned)
+    return {
+        token
+        for token in GROUNDING_WORD_RE.findall(norm)
+        if token not in _GROUNDING_STOPWORDS
+    }
+
+
+def _grounding_numbers(text: str) -> set[str]:
+    cleaned = _CODE_SPAN_RE.sub(" ", text)
+    cleaned = LINK.sub(r"\1", cleaned)
+    cleaned = _PASSAGE_CITE_RE.sub(" ", cleaned)
+    return set(GROUNDING_NUM_RE.findall(cleaned))
+
+
+def check_citation_grounding(
+    answer: str,
+    chunks: list[dict[str, Any]],
+    *,
+    min_overlap: float = 0.2,
+) -> dict[str, Any]:
+    """Deterministic sentence-level citation grounding check."""
+    without_code = _CODE_SPAN_RE.sub("", answer)
+    sentences = [s.strip() for s in SENTENCE_SPLIT_RE.split(without_code) if s.strip()]
+    chunk_features = []
+    for chunk in chunks:
+        blob = " ".join(
+            [
+                str(chunk.get("title") or ""),
+                str(chunk.get("heading") or ""),
+                str(chunk.get("text") or ""),
+            ]
+        )
+        chunk_features.append((_grounding_tokens(blob), _grounding_numbers(blob)))
+
+    cited_sentences = 0
+    grounded_sentences = 0
+    ungrounded_sentences = 0
+    ungrounded_citations: list[dict[str, Any]] = []
+
+    for sentence in sentences:
+        ids = extract_passage_citations(sentence)
+        if not ids:
+            continue
+        cited_sentences += 1
+        sent_tokens = _grounding_tokens(sentence)
+        sent_numbers = _grounding_numbers(sentence)
+        sentence_ok = True
+
+        for cid in ids:
+            if cid < 1 or cid > len(chunk_features):
+                sentence_ok = False
+                ungrounded_citations.append(
+                    {
+                        "sentence": sentence,
+                        "passageId": cid,
+                        "overlap": 0.0,
+                        "reason": "out-of-range",
+                    }
+                )
+                continue
+            chunk_tokens, chunk_numbers = chunk_features[cid - 1]
+            matched = len(sent_tokens & chunk_tokens)
+            overlap = (matched / len(sent_tokens)) if sent_tokens else 1.0
+            number_mismatch = bool(sent_numbers) and not bool(sent_numbers & chunk_numbers)
+            if number_mismatch:
+                sentence_ok = False
+                ungrounded_citations.append(
+                    {
+                        "sentence": sentence,
+                        "passageId": cid,
+                        "overlap": round(overlap, 4),
+                        "reason": "number-mismatch",
+                    }
+                )
+            elif sent_tokens and (matched == 0 or overlap < min_overlap):
+                sentence_ok = False
+                ungrounded_citations.append(
+                    {
+                        "sentence": sentence,
+                        "passageId": cid,
+                        "overlap": round(overlap, 4),
+                        "reason": "low-overlap",
+                    }
+                )
+
+        if sentence_ok:
+            grounded_sentences += 1
+        else:
+            ungrounded_sentences += 1
+
+    rate = (grounded_sentences / cited_sentences) if cited_sentences else 1.0
+    return {
+        "citedSentences": cited_sentences,
+        "groundedSentences": grounded_sentences,
+        "ungroundedSentences": ungrounded_sentences,
+        "ungroundedCitations": ungrounded_citations,
+        "groundingRate": round(rate, 4),
+    }
+
+
+def slice_faithfulness_breakdown(
+    items: list[dict[str, Any]],
+    *,
+    slice_key: str = "questionSlice",
+    verdict_key: str = "faithfulness",
+) -> dict[str, dict[str, int]]:
+    """Aggregate faithful / unsupported / non_answer counts per optional question slice."""
+    buckets: dict[str, dict[str, int]] = {}
+    for item in items:
+        raw_slice = item.get(slice_key)
+        name = str(raw_slice).strip() if isinstance(raw_slice, str) and raw_slice.strip() else "untagged"
+        bucket = buckets.setdefault(name, _empty_slice())
+        expect = str(item.get("expect") or "answer")
+        verdict = item.get(verdict_key)
+        if verdict not in {"faithful", "unsupported", "non_answer"}:
+            verdict = classify_faithfulness(expect, str(item.get("label") or "partial"))
+        bucket["total"] += 1
+        bucket[verdict] += 1
+    return buckets

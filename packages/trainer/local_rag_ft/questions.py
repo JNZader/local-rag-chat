@@ -43,10 +43,44 @@ def load_eval_questions(path: Path) -> list[dict[str, Any]]:
             raise ConfigError(f"{path}: question {item['id']!r} keyFacts must be a list of strings")
         if item["expect"] == "answer" and not facts:
             raise ConfigError(f"{path}: question {item['id']!r} expects an answer and needs keyFacts")
+        relevant_raw = item.get("relevantChunkIds", item.get("relevant_chunk_ids"))
+        relevant_ids: list[str] | None = None
+        if relevant_raw is not None:
+            if not isinstance(relevant_raw, list) or any(
+                not isinstance(cid, str) or not cid.strip() for cid in relevant_raw
+            ):
+                raise ConfigError(
+                    f"{path}: question {item['id']!r} relevantChunkIds must be a list of non-empty strings"
+                )
+            relevant_ids = [cid.strip() for cid in relevant_raw]
+
+        eval_slice = item.get("slice")
+        if eval_slice is not None:
+            if not isinstance(eval_slice, str) or not eval_slice.strip():
+                raise ConfigError(f"{path}: question {item['id']!r} slice must be a non-empty string")
+            eval_slice = eval_slice.strip()
+
+        prior_raw = item.get("priorQuery", item.get("prior_query"))
+        prior_query: str | None = None
+        if prior_raw is not None:
+            if not isinstance(prior_raw, str):
+                raise ConfigError(f"{path}: question {item['id']!r} priorQuery must be a string")
+            prior_query = prior_raw.strip() or None
+
         if item["id"] in seen:
             raise ConfigError(f"{path}: duplicate question id {item['id']!r}")
         seen.add(item["id"])
-        result.append({**item, "path": item.get("path") or "/", "keyFacts": list(facts)})
+        normalized_item: dict[str, Any] = {
+            **item,
+            "path": item.get("path") or "/",
+            "keyFacts": list(facts),
+            "priorQuery": prior_query,
+        }
+        if relevant_ids is not None:
+            normalized_item["relevantChunkIds"] = relevant_ids
+        if eval_slice is not None:
+            normalized_item["slice"] = eval_slice
+        result.append(normalized_item)
     return result
 
 
@@ -106,6 +140,9 @@ def auto_questions(
                 "expect": "answer",
                 "query": template.format(title=chunk["title"]),
                 "keyFacts": key_facts_for(chunk),
+                "relevantChunkIds": [str(chunk["id"])],
+                "priorQuery": None,
+                "slice": "auto",
                 "group": "auto",
             }
         )

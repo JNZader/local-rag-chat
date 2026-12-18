@@ -11,7 +11,20 @@ from typing import Callable
 from local_rag_ft import __version__
 from local_rag_ft.config import ConfigError, Project
 
-COMMANDS = ("dataset", "train", "eval", "benchmark", "gate", "export-onnx", "publish", "pipeline", "bump")
+COMMANDS = (
+    "dataset",
+    "train",
+    "eval",
+    "eval-retrieval",
+    "eval-diff",
+    "sweep-thresholds",
+    "benchmark",
+    "gate",
+    "export-onnx",
+    "publish",
+    "pipeline",
+    "bump",
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,6 +63,45 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="dev-only: run an OpenAI-compatible LLM judge (configured via LOCAL_RAG_JUDGE_* env vars)",
     )
+    evaluate.add_argument(
+        "--retrieval-only",
+        action="store_true",
+        help="run model-free retrieval-only evaluation via bridge prepare (Hit@k, MRR, Recall@k, abstention)",
+    )
+    evaluate.add_argument("--k", type=int, help="cutoff k for Hit@k / Recall@k in --retrieval-only mode")
+
+    eval_ret = sub.add_parser(
+        "eval-retrieval",
+        parents=[common],
+        help="model-free retrieval-only evaluation (Hit@k, MRR, Recall@k, abstention accuracy)",
+    )
+    eval_ret.add_argument("--k", type=int, help="cutoff k for Hit@k / Recall@k")
+    eval_ret.add_argument("--out", help="output JSON path (default: <workdir>/retrieval-eval-report.json)")
+    eval_ret.add_argument("--json", action="store_true", dest="as_json", help="print JSON report to stdout")
+
+    eval_diff = sub.add_parser(
+        "eval-diff",
+        help="paired question-by-question diff between two eval or retrieval-eval JSON reports",
+    )
+    eval_diff.add_argument("baseline", nargs="?", help="baseline report JSON path")
+    eval_diff.add_argument("candidate", nargs="?", help="candidate report JSON path")
+    eval_diff.add_argument("--out", help="optional path to write diff JSON")
+    eval_diff.add_argument("--json", action="store_true", dest="as_json", help="print diff as JSON")
+
+    sweep = sub.add_parser(
+        "sweep-thresholds",
+        parents=[common],
+        help="model-free grid sweep over retrieval thresholds via bridge prepare",
+    )
+    sweep.add_argument("--core-token-floor", help="comma-separated floats, e.g. 0.25,0.4,0.5")
+    sweep.add_argument("--min-cosine-score", help="comma-separated floats, e.g. 0.25,0.35,0.45")
+    sweep.add_argument("--min-hybrid-score", help="comma-separated floats, e.g. 0.0,0.01")
+    sweep.add_argument("--typo-weight", help="comma-separated floats, e.g. 0.35,0.5")
+    sweep.add_argument("--prefix-weight", help="comma-separated floats, e.g. 0.45,0.6")
+    sweep.add_argument("--k", type=int, help="cutoff k for Hit@k / Recall@k")
+    sweep.add_argument("--top", type=int, default=10, help="number of top rows to display")
+    sweep.add_argument("--out", help="output JSON path (default: <workdir>/threshold-sweep.json)")
+    sweep.add_argument("--json", action="store_true", dest="as_json", help="print full sweep JSON to stdout")
     bench = sub.add_parser("benchmark", parents=[common], help="compare a baseline model against the fine-tuned model")
     bench.add_argument("--baseline-model", help="HF/ONNX model ID or local directory for the baseline")
     bench.add_argument(
@@ -119,6 +171,8 @@ def cmd_train(args: argparse.Namespace) -> int:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
+    if getattr(args, "retrieval_only", False):
+        return cmd_eval_retrieval(args)
     from local_rag_ft.evaluate import run_eval, write_report
 
     project = _project(args)
@@ -129,6 +183,72 @@ def cmd_eval(args: argparse.Namespace) -> int:
         judge = OpenAICompatibleJudge()
     report = run_eval(project, merged=Path(args.merged) if args.merged else None, judge=judge)
     write_report(report, project.report_path)
+    return 0
+
+
+def cmd_eval_retrieval(args: argparse.Namespace) -> int:
+    import json
+    from local_rag_ft.retrieval_eval import run_retrieval_eval, write_retrieval_report
+
+    project = _project(args)
+    report = run_retrieval_eval(project, k=getattr(args, "k", None))
+    out_path = Path(args.out) if getattr(args, "out", None) else project.artifact("retrieval-eval-report.json")
+    write_retrieval_report(report, out_path)
+    if getattr(args, "as_json", False):
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_eval_diff(args: argparse.Namespace) -> int:
+    import json
+    from local_rag_ft.config import read_json
+    from local_rag_ft.diff import diff_reports, render_diff_text
+
+    if not args.baseline or not args.candidate:
+        raise ConfigError("eval-diff requires <baseline.json> and <candidate.json>")
+    baseline = read_json(Path(args.baseline), "baseline report")
+    candidate = read_json(Path(args.candidate), "candidate report")
+    diff = diff_reports(baseline, candidate)
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(diff, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.as_json:
+        print(json.dumps(diff, ensure_ascii=False, indent=2))
+    else:
+        print(render_diff_text(diff), end="")
+    return 0
+
+
+def _parse_float_list(raw: str | None) -> list[float] | None:
+    if not raw:
+        return None
+    return [float(part.strip()) for part in raw.split(",") if part.strip()]
+
+
+def cmd_sweep_thresholds(args: argparse.Namespace) -> int:
+    import json
+    from local_rag_ft.sweep import render_sweep_table, run_threshold_sweep, write_sweep_report
+
+    project = _project(args)
+    explicit: dict[str, list[float]] = {}
+    for flag_name, key in (
+        ("core_token_floor", "coreTokenFloor"),
+        ("min_cosine_score", "minCosineScore"),
+        ("min_hybrid_score", "minHybridScore"),
+        ("typo_weight", "typoWeight"),
+        ("prefix_weight", "prefixWeight"),
+    ):
+        parsed = _parse_float_list(getattr(args, flag_name, None))
+        if parsed:
+            explicit[key] = parsed
+    report = run_threshold_sweep(project, grid=explicit or None, k=args.k)
+    out_path = Path(args.out) if args.out else project.artifact("threshold-sweep.json")
+    write_sweep_report(report, out_path)
+    if args.as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(render_sweep_table(report, top=args.top), end="")
     return 0
 
 
@@ -239,6 +359,9 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "dataset": cmd_dataset,
     "train": cmd_train,
     "eval": cmd_eval,
+    "eval-retrieval": cmd_eval_retrieval,
+    "eval-diff": cmd_eval_diff,
+    "sweep-thresholds": cmd_sweep_thresholds,
     "benchmark": cmd_benchmark,
     "gate": cmd_gate,
     "export-onnx": cmd_export,

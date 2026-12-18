@@ -17,7 +17,15 @@ from local_rag_ft.corpus import load_corpus
 from local_rag_ft.gate import invented_count, refusals_broken, useful_count
 from local_rag_ft.questions import auto_questions, changed_chunks, held_out_queries, load_eval_questions
 from local_rag_ft.judge import JudgeFn, apply_judge
-from local_rag_ft.score import Rubric, classify_faithfulness, faithfulness_breakdown, score_answer, slice_kind
+from local_rag_ft.score import (
+    Rubric,
+    check_citation_grounding,
+    classify_faithfulness,
+    faithfulness_breakdown,
+    score_answer,
+    slice_faithfulness_breakdown,
+    slice_kind,
+)
 from local_rag_ft.textutil import corpus_sha, normalize, strip_thinking
 
 Generate = Callable[[str, str], str]
@@ -46,10 +54,13 @@ def score_prepared(
         key_facts=list(question.get("keyFacts") or []),
         rubric=rubric,
     )
-    return {
+    citation_grounding = check_citation_grounding(answer, chunks)
+    record: dict[str, Any] = {
         "id": question["id"],
         "expect": question["expect"],
         "slice": slice_kind(question["expect"]),
+        "questionSlice": question.get("slice"),
+        "priorQuery": question.get("priorQuery"),
         "label": scored.label,
         "faithfulness": classify_faithfulness(question["expect"], scored.label),
         "query": question["query"],
@@ -58,8 +69,12 @@ def score_prepared(
         "factCount": scored.fact_count,
         "canned": canned,
         "sourceIds": [chunk["id"] for chunk in chunks],
+        "citationGrounding": citation_grounding,
         "answer": answer,
     }
+    if question.get("relevantChunkIds") is not None:
+        record["relevantChunkIds"] = list(question["relevantChunkIds"])
+    return record
 
 
 def _missing(exc: BaseException) -> bool:
@@ -125,6 +140,18 @@ def hf_generator(merged: Path, generation: dict[str, Any]) -> Generate:
     return generate
 
 
+def _aggregate_citation_grounding(items: list[dict[str, Any]]) -> dict[str, Any]:
+    cited = sum(int((item.get("citationGrounding") or {}).get("citedSentences", 0)) for item in items)
+    grounded = sum(int((item.get("citationGrounding") or {}).get("groundedSentences", 0)) for item in items)
+    ungrounded = sum(int((item.get("citationGrounding") or {}).get("ungroundedSentences", 0)) for item in items)
+    return {
+        "citedSentences": cited,
+        "groundedSentences": grounded,
+        "ungroundedSentences": ungrounded,
+        "groundingRate": round((grounded / cited) if cited else 1.0, 4),
+    }
+
+
 def summarize(items: list[dict[str, Any]], *, judge_breakdown: dict[str, Any] | None = None) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "total": len(items),
@@ -132,6 +159,8 @@ def summarize(items: list[dict[str, Any]], *, judge_breakdown: dict[str, Any] | 
         "invented": invented_count(items),
         "refusalsBroken": refusals_broken(items),
         "breakdown": faithfulness_breakdown(items),
+        "bySlice": slice_faithfulness_breakdown(items),
+        "citationGrounding": _aggregate_citation_grounding(items),
         "items": items,
     }
     if judge_breakdown is not None:
@@ -170,7 +199,7 @@ def run_eval(
                 "query": question["query"],
                 "locale": question["locale"],
                 "path": question.get("path") or "/",
-                "priorQuery": None,
+                "priorQuery": question.get("priorQuery"),
             }
             for question in questions
         ]

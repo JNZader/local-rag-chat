@@ -151,8 +151,7 @@ class Bridge:
         result = self._call("render", {"items": requests}, [])
         return {str(item["id"]): (str(item["system"]), str(item["question"])) for item in result["items"]}
 
-    def prepare(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Run production retrieval and gates for each request."""
+    def _prepare_extra(self) -> list[str]:
         if self.corpus_path is None:
             raise BridgeError("prepare needs a corpus path")
         extra = ["--corpus", str(self.corpus_path)]
@@ -160,5 +159,53 @@ class Bridge:
             extra.extend(["--embeddings", str(self.embeddings_path)])
         if self.retriever_path is not None:
             extra.extend(["--retriever", str(self.retriever_path)])
-        result = self._call("prepare", {"items": requests}, extra)
+        return extra
+
+    def prepare(
+        self,
+        requests: list[dict[str, Any]],
+        *,
+        retriever_overrides: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run production retrieval and gates for each request."""
+        payload: dict[str, Any] = {"items": requests}
+        if retriever_overrides:
+            payload["retrieverOverrides"] = retriever_overrides
+        result = self._call("prepare", payload, self._prepare_extra())
         return result["items"]
+
+    def prepare_runs(
+        self,
+        requests: list[dict[str, Any]],
+        runs: list[dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Run multiple retriever override configurations in a single bridge process."""
+        extra = self._prepare_extra()
+        argv = [*self.command, "prepare", "--config", str(self.config_path), *extra]
+        payload = {"items": requests, "runs": runs}
+        try:
+            completed = subprocess.run(
+                argv,
+                input=json.dumps(payload, ensure_ascii=False),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise BridgeError(f"cannot launch the bridge ({argv[0]}): {exc}") from exc
+        if completed.returncode != 0:
+            detail = completed.stderr.strip()
+            try:
+                detail = str(json.loads(detail).get("error", detail))
+            except (json.JSONDecodeError, AttributeError):
+                pass
+            raise BridgeError(f"bridge prepare runs failed: {detail or 'exit ' + str(completed.returncode)}")
+        try:
+            result = json.loads(completed.stdout)
+        except json.JSONDecodeError as exc:
+            raise BridgeError("bridge prepare runs returned invalid JSON") from exc
+        if not isinstance(result, dict) or not isinstance(result.get("runs"), list):
+            raise BridgeError("bridge prepare runs returned no runs")
+        return {str(run["id"]): list(run["items"]) for run in result["runs"]}
+
