@@ -1,7 +1,7 @@
 import { useCallback, useReducer, useRef, useState } from 'react';
 import type { Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
-import { isModelCached, type LocalProbe, probeLocalBackend } from '../browser/capabilities.js';
+import { isModelCached, type LocalProbe, probeLocalBackend, selectQuantization } from '../browser/capabilities.js';
 import type { LocalEngine } from '../browser/contract.js';
 import type { EngineOptions } from '../browser/engine.js';
 import { runLocalAnswer } from '../browser/run.js';
@@ -135,18 +135,19 @@ export function useLocalQa(config: UseLocalQaConfig) {
         dispatch({ type: 'probe-unsupported' });
         return;
       }
+      const effectiveDtype = selectQuantization(capability, { requested: current.model.dtype });
       const cached = await (current.isCached
-        ? current.isCached(capability.dtype)
-        : isModelCached(current.model.id, capability.dtype, current.chat.browser?.cacheName));
+        ? current.isCached(effectiveDtype)
+        : isModelCached(current.model.id, effectiveDtype, current.chat.browser?.cacheName));
       if (gen !== runRef.current) return;
       dispatch({
         type: 'probe-ready',
         device: capability.device,
-        dtype: capability.dtype,
+        dtype: effectiveDtype,
         downloadLabel: capability.downloadLabel,
         cached,
       });
-      if (cached) void loadEngine(gen, capability.device, capability.dtype);
+      if (cached) void loadEngine(gen, capability.device, effectiveDtype);
     })();
   }, [disposeEngine, loadEngine]);
 

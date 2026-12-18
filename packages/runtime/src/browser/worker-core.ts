@@ -60,7 +60,7 @@ export function createWorkerController(
     generation = message.generation;
     const options: Record<string, unknown> = {
       device: message.device,
-      dtype: message.model.dtype ?? message.dtype,
+      dtype: message.model.dtype && message.model.dtype !== 'auto' ? message.model.dtype : message.dtype,
       progress_callback: (info: { status: string; progress?: number }) => {
         if (info.status !== 'progress_total') return;
         post({ type: 'progress', progress: Math.round(info.progress ?? 0) });

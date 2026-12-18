@@ -233,12 +233,20 @@ export interface HistoryEntry {
   text: string;
 }
 
+export interface SmallModelVariant {
+  revision?: string;
+  file?: string;
+  downloadLabel?: string;
+}
+
 export interface SmallModelManifest {
   id: string;
   revision: string;
-  dtype: 'q4' | 'q4f16';
+  dtype: 'q4' | 'q4f16' | 'auto';
   baseModel: string;
   publishedAt: string | null;
+  /** Optional per-quantization metadata when both q4 and q4f16 are published. */
+  variants?: Partial<Record<'q4' | 'q4f16', SmallModelVariant>>;
   exportBackend?: string;
   usefulScore?: number;
   fixedTotal?: number;

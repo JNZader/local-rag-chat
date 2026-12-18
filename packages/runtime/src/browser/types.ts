@@ -1,12 +1,13 @@
 export type LocalDevice = 'webgpu' | 'wasm';
 export type LocalDtype = 'q4f16' | 'q4';
+export type LocalDtypePreference = LocalDtype | 'auto';
 
 /** Model the worker loads. */
 export interface WorkerModel {
   id: string;
   revision?: string;
-  /** Overrides the dtype sent with `load` when set. */
-  dtype?: LocalDtype;
+  /** Explicit dtype override, or 'auto' (default) to follow device-capability selection. */
+  dtype?: LocalDtypePreference;
 }
 
 export interface WorkerGeneration {
