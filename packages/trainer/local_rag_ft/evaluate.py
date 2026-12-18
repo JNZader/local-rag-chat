@@ -104,9 +104,10 @@ def previous_corpus(repo: str, revision: str) -> list[dict[str, Any]] | None:
 def hf_generator(merged: Path, generation: dict[str, Any]) -> Generate:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
+    from local_rag_ft.train_lora import _preferred_dtype
 
     tokenizer = AutoTokenizer.from_pretrained(merged)
-    model = AutoModelForCausalLM.from_pretrained(merged, torch_dtype=torch.bfloat16, device_map="auto")
+    model = AutoModelForCausalLM.from_pretrained(merged, torch_dtype=_preferred_dtype(), device_map="auto")
     model.eval()
 
     def generate(system: str, question: str) -> str:

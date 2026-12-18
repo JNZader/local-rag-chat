@@ -18,7 +18,7 @@ def normalize(value: str) -> str:
     decomposed = unicodedata.normalize("NFD", value)
     stripped = "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
     lowered = stripped.lower()
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", lowered).split())
+    return " ".join(re.sub(r"[\W_]+", " ", lowered, flags=re.UNICODE).split())
 
 
 def strip_thinking(text: str) -> str:

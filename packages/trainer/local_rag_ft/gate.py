@@ -94,7 +94,14 @@ def decide(
         reasons.append(f"questions about changed content with an invented URL: {auto_invented}")
     if min_citation_grounding_rate is not None:
         rate = citation_grounding_rate(fixed_items)
-        if rate is not None and rate < min_citation_grounding_rate:
+        if rate is None:
+            if min_citation_grounding_rate > 0 and any(
+                item.get("expect") == "answer" for item in fixed_items
+            ):
+                reasons.append(
+                    f"citation grounding rate unavailable (0 cited sentences) is below the required {min_citation_grounding_rate:.3f}"
+                )
+        elif rate < min_citation_grounding_rate:
             reasons.append(
                 f"citation grounding rate {rate:.3f} is below the required {min_citation_grounding_rate:.3f}"
             )

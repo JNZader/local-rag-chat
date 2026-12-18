@@ -46,6 +46,7 @@ DEFAULT_GATE = {
     "minUsefulRatio": 2 / 3,
     "maxAutoInvented": 0,
     "requireRefusals": True,
+    "minCitationGroundingRate": None,
 }
 DEFAULT_GENERATION = {"maxNewTokens": 320, "repetitionPenalty": 1.1}
 

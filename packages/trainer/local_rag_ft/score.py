@@ -55,6 +55,40 @@ class Score:
     fact_count: int
 
 
+_BARE_BRACKET_RE = re.compile(r"\[(/[^\]\s]+)\]")
+_BLOCKED_SCHEME_RE = re.compile(r"^(?:javascript|data|vbscript):", re.IGNORECASE)
+_HTTP_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
+_BOUNDARY_CHAR_RE = re.compile(r"[A-Za-z0-9/_#?=&.-]")
+
+
+def _compact_href(href: str) -> str:
+    return "".join(ch for ch in href if ord(ch) > 31 and ord(ch) != 127 and not ch.isspace())
+
+
+def _is_navigable_href(href: str) -> bool:
+    compact = _compact_href(href)
+    if not compact or _BLOCKED_SCHEME_RE.match(compact):
+        return False
+    if compact.startswith("/") and not compact.startswith("//"):
+        return True
+    return bool(_HTTP_SCHEME_RE.match(compact))
+
+
+def _bounded_includes(blob: str, needle: str) -> bool:
+    if not needle:
+        return False
+    start = 0
+    while start < len(blob):
+        at = blob.find(needle, start)
+        if at < 0:
+            return False
+        after = at + len(needle)
+        if after >= len(blob) or not _BOUNDARY_CHAR_RE.match(blob[after]):
+            return True
+        start = at + 1
+    return False
+
+
 def _link_sub(answer: str) -> tuple[str, list[str]]:
     found: list[str] = []
 
@@ -63,13 +97,17 @@ def _link_sub(answer: str) -> tuple[str, list[str]]:
         return " "
 
     without = LINK.sub(keep, answer)
+    for path in _BARE_BRACKET_RE.findall(without):
+        found.append(path)
+    without = _BARE_BRACKET_RE.sub(" ", without)
     for url in BARE_URL.findall(without):
         found.append(url.rstrip(".,;:!?"))
     return without, found
 
 
 def _trim(href: str) -> str:
-    return href[:-1] if len(href) > 1 and href.endswith("/") else href
+    cleaned = href.strip().rstrip(".,;:!?")
+    return cleaned[:-1] if len(cleaned) > 1 and cleaned.endswith("/") else cleaned
 
 
 def _allowed(norm: str, allowed_paths: tuple[str, ...]) -> bool:
@@ -86,6 +124,8 @@ def _allowed(norm: str, allowed_paths: tuple[str, ...]) -> bool:
 def _grounded(href: str, chunks: list[dict[str, Any]], allowed_paths: tuple[str, ...] = ()) -> bool:
     raw = href.strip()
     norm = _trim(raw)
+    if not _is_navigable_href(norm):
+        return False
     if _allowed(norm, allowed_paths):
         return True
     for chunk in chunks:
@@ -99,18 +139,17 @@ def _grounded(href: str, chunks: list[dict[str, Any]], allowed_paths: tuple[str,
                 str(chunk.get("heading") or ""),
             ]
         )
-        if raw and (raw in blob or norm in blob):
+        if raw and (_bounded_includes(blob, raw) or _bounded_includes(blob, norm)):
             return True
     return False
 
 
 _PASSAGE_CITE_RE = re.compile(r"\[(\d+)\](?!\()")
-_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
-_CODE_SPAN_RE = re.compile(r"`[^`]*`")
+_CODE_TOKEN_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~|(`+)(?!`)[\s\S]*?\1(?!`)")
 
 
 def _strip_code(text: str, repl: str = "") -> str:
-    return _CODE_SPAN_RE.sub(repl, _FENCED_CODE_RE.sub(repl, text))
+    return _CODE_TOKEN_RE.sub(repl, text)
 
 
 def extract_passage_citations(answer: str) -> list[int]:
@@ -322,6 +361,10 @@ def check_citation_grounding(
         cited_sentences += 1
         sent_tokens = _grounding_tokens(sentence)
         sent_numbers = _grounding_numbers(sentence)
+        cited_numbers_union: set[str] = set()
+        for cid in ids:
+            if 1 <= cid <= len(chunk_features):
+                cited_numbers_union.update(chunk_features[cid - 1][1])
         sentence_ok = True
 
         for cid in ids:
@@ -336,10 +379,10 @@ def check_citation_grounding(
                     }
                 )
                 continue
-            chunk_tokens, chunk_numbers = chunk_features[cid - 1]
+            chunk_tokens, _chunk_numbers = chunk_features[cid - 1]
             matched = len(sent_tokens & chunk_tokens)
             overlap = (matched / len(sent_tokens)) if sent_tokens else 1.0
-            number_mismatch = bool(sent_numbers - chunk_numbers)
+            number_mismatch = bool(sent_numbers - cited_numbers_union)
             if number_mismatch:
                 sentence_ok = False
                 ungrounded_citations.append(

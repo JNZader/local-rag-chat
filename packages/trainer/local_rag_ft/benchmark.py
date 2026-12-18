@@ -123,13 +123,30 @@ def render_comparison_markdown(comparison: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _is_onnx_dir(path: Path) -> bool:
+def _select_onnx_file(path: Path) -> tuple[str | None, str | None]:
+    """Deterministically select the final ONNX file in a local directory."""
     if not path.is_dir():
-        return False
-    if any(path.glob("*.onnx")):
-        return True
-    onnx_sub = path / "onnx"
-    return onnx_sub.is_dir() and any(onnx_sub.glob("*.onnx"))
+        return None, None
+    preferred = ("model_q4f16.onnx", "model_q4.onnx", "model.onnx")
+    for subfolder in ("onnx", None):
+        search_dir = (path / subfolder) if subfolder else path
+        if not search_dir.is_dir():
+            continue
+        candidates = sorted(
+            p.name for p in search_dir.glob("*.onnx") if not p.name.endswith("_intermediate.onnx")
+        )
+        if not candidates:
+            continue
+        for name in preferred:
+            if name in candidates:
+                return subfolder, name
+        return subfolder, candidates[0]
+    return None, None
+
+
+def _is_onnx_dir(path: Path) -> bool:
+    _, file_name = _select_onnx_file(path)
+    return file_name is not None
 
 
 def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
@@ -147,7 +164,14 @@ def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
             ) from exc
 
         tokenizer = AutoTokenizer.from_pretrained(model_ref)
-        model = ORTModelForCausalLM.from_pretrained(model_ref)
+        onnx_kwargs: dict[str, Any] = {}
+        if path.is_dir():
+            subfolder, file_name = _select_onnx_file(path)
+            if subfolder:
+                onnx_kwargs["subfolder"] = subfolder
+            if file_name:
+                onnx_kwargs["file_name"] = file_name
+        model = ORTModelForCausalLM.from_pretrained(model_ref, **onnx_kwargs)
 
         def _gen_onnx(system: str, question: str) -> str:
             messages = [

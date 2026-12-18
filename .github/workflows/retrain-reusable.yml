@@ -153,13 +153,17 @@ jobs:
             echo "WORKDIR must not be empty" >&2
             exit 1
           fi
-          ws_real="$(realpath -m "$GITHUB_WORKSPACE")"
-          wd_real="$(realpath -m "$WORKDIR")"
+          ws_real="$(realpath -m -- "$GITHUB_WORKSPACE")"
+          wd_real="$(realpath -m -- "$WORKDIR")"
           if [ "$wd_real" = "/" ] || [ "$wd_real" = "$ws_real" ]; then
             echo "Refusing to remove unsafe WORKDIR: $wd_real" >&2
             exit 1
           fi
           case "$wd_real" in
+            "$ws_real"/.git|"$ws_real"/.git/*|"$ws_real"/.github|"$ws_real"/.github/*|"$ws_real"/.local-rag-chat|"$ws_real"/.local-rag-chat/*|"$ws_real"/.*)
+              echo "Refusing to remove protected or dot-prefixed WORKDIR: $wd_real" >&2
+              exit 1
+              ;;
             "$ws_real"/*) ;;
             *)
               echo "Refusing to remove WORKDIR outside workspace: $wd_real" >&2
@@ -190,8 +194,7 @@ jobs:
         run: |
           {
             echo "LOCAL_RAG_BRIDGE=node ${TOOLKIT_DIR}/packages/runtime/dist/cli/bridge.js"
-            echo "LRF=uv run --no-sync --project ${TOOLKIT_DIR}/packages/trainer local-rag-ft"
-            echo "LRF_FILES=--config ${CONFIG_PATH} --manifest ${MANIFEST_PATH} --corpus ${CORPUS_PATH} --eval-questions ${EVAL_QUESTIONS_PATH} --workdir ${WORKDIR}"
+            echo "LRF_PROJECT=${TOOLKIT_DIR}/packages/trainer"
           } >> "$GITHUB_ENV"
 
       - name: Build the corpus
@@ -203,7 +206,10 @@ jobs:
           test -s "$CORPUS_PATH" || { echo "::error::corpus_command did not write $CORPUS_PATH"; exit 1; }
 
       - name: Dataset
-        run: $LRF dataset $LRF_FILES
+        run: |
+          uv run --no-sync --project "$LRF_PROJECT" local-rag-ft dataset \
+            --config "$CONFIG_PATH" --manifest "$MANIFEST_PATH" --corpus "$CORPUS_PATH" \
+            --eval-questions "$EVAL_QUESTIONS_PATH" --workdir "$WORKDIR"
 
       - name: Train and evaluate (GPU, serialized by flock)
         run: |
@@ -216,12 +222,19 @@ jobs:
             exit 1
           fi
           echo "GPU lock held"
-          $LRF train $LRF_FILES
-          $LRF eval $LRF_FILES
+          uv run --no-sync --project "$LRF_PROJECT" local-rag-ft train \
+            --config "$CONFIG_PATH" --manifest "$MANIFEST_PATH" --corpus "$CORPUS_PATH" \
+            --eval-questions "$EVAL_QUESTIONS_PATH" --workdir "$WORKDIR"
+          uv run --no-sync --project "$LRF_PROJECT" local-rag-ft eval \
+            --config "$CONFIG_PATH" --manifest "$MANIFEST_PATH" --corpus "$CORPUS_PATH" \
+            --eval-questions "$EVAL_QUESTIONS_PATH" --workdir "$WORKDIR"
           # The lock is released when this shell exits and closes fd 9.
 
       - name: Gate, export and publish
-        run: $LRF pipeline $LRF_FILES
+        run: |
+          uv run --no-sync --project "$LRF_PROJECT" local-rag-ft pipeline \
+            --config "$CONFIG_PATH" --manifest "$MANIFEST_PATH" --corpus "$CORPUS_PATH" \
+            --eval-questions "$EVAL_QUESTIONS_PATH" --workdir "$WORKDIR"
 
       - name: Upload the eval report
         if: always()
@@ -244,7 +257,10 @@ jobs:
           REVISION=$(tr -d '[:space:]' < "${WORKDIR}/revision.txt")
           BRANCH="bot/chat-model-${REVISION}"
           git checkout -B "$BRANCH"
-          $LRF bump $LRF_FILES --revision "$REVISION"
+          uv run --no-sync --project "$LRF_PROJECT" local-rag-ft bump \
+            --config "$CONFIG_PATH" --manifest "$MANIFEST_PATH" --corpus "$CORPUS_PATH" \
+            --eval-questions "$EVAL_QUESTIONS_PATH" --workdir "$WORKDIR" \
+            --revision "$REVISION"
           git add -- "$MANIFEST_PATH"
           git -c user.name="$AUTHOR_NAME" -c user.email="$AUTHOR_EMAIL" \
             commit -m "chore(chat): point the small model at ${REVISION}"

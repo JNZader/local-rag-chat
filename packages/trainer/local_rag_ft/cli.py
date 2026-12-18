@@ -115,6 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
     gate_args = argparse.ArgumentParser(add_help=False)
     gate_args.add_argument("--min-useful", type=int, help="absolute useful-score floor")
     gate_args.add_argument("--min-useful-ratio", type=float, help="useful fraction of the questions (0-1)")
+    gate_args.add_argument(
+        "--min-citation-grounding-rate",
+        type=float,
+        help="minimum sentence-level citation grounding rate (0-1)",
+    )
     sub.add_parser("gate", parents=[common, gate_args], help="apply the publish gate to the report")
     export = sub.add_parser("export-onnx", parents=[common], help="export q4 and q4f16 ONNX")
     export.add_argument("--merged", help="merged model directory")
@@ -234,6 +239,10 @@ def cmd_sweep_thresholds(args: argparse.Namespace) -> int:
     import json
     from local_rag_ft.sweep import render_sweep_table, run_threshold_sweep, write_sweep_report
 
+    if args.k is not None and args.k <= 0:
+        raise ConfigError(f"--k must be a positive integer, got {args.k}")
+    if args.top is not None and args.top <= 0:
+        raise ConfigError(f"--top must be a positive integer, got {args.top}")
     project = _project(args)
     explicit: dict[str, list[float]] = {}
     for flag_name, key in (
@@ -282,7 +291,11 @@ def _gate_overrides(args: argparse.Namespace) -> dict:
     min_useful = args.min_useful
     if min_useful is None and os.environ.get("FT_MIN_USEFUL"):
         min_useful = int(os.environ["FT_MIN_USEFUL"])
-    return {"min_useful": min_useful, "min_useful_ratio": args.min_useful_ratio}
+    return {
+        "min_useful": min_useful,
+        "min_useful_ratio": args.min_useful_ratio,
+        "min_citation_grounding_rate": args.min_citation_grounding_rate,
+    }
 
 
 def cmd_gate(args: argparse.Namespace) -> int:

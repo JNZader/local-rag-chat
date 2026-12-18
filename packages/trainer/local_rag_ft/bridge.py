@@ -104,7 +104,7 @@ class Bridge:
     @classmethod
     def from_project(cls, project: Any, retriever_path: str | Path | None = None) -> Bridge:
         hybrid = (project.config.get("retriever") or {}).get("hybrid") or {}
-        emb_rel = hybrid.get("embeddingsPath") if hybrid.get("enabled", True) else None
+        emb_rel = hybrid.get("embeddingsPath")
         emb_path = (
             (project.config_path.parent / emb_rel).resolve()
             if isinstance(emb_rel, str) and emb_rel

@@ -34,7 +34,7 @@ export = [
 ]
 optimum = [
   "onnx>=1.17",
-  "optimum[exporters]>=1.23",
+  "optimum[onnxruntime]>=1.23",
   "onnxruntime>=1.30",
 ]
 

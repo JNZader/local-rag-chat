@@ -35,6 +35,7 @@ def run_gate(
     previous_report: PreviousReport,
     min_useful: int | None = None,
     min_useful_ratio: float | None = None,
+    min_citation_grounding_rate: float | None = None,
 ) -> tuple[GateDecision, dict[str, Any]]:
     """Decide and record the outcome inside the report. CLI/env overrides beat config."""
     settings = project.gate
@@ -42,6 +43,11 @@ def run_gate(
     ratio = min_useful_ratio if min_useful_ratio is not None else settings["minUsefulRatio"]
     if min_useful is not None and min_useful_ratio is None:
         ratio = None
+    grounding_floor = (
+        min_citation_grounding_rate
+        if min_citation_grounding_rate is not None
+        else settings.get("minCitationGroundingRate")
+    )
     manifest = project.manifest()
     previous_revision = str(report.get("previousRevision") or manifest["revision"])
     repo = str(report.get("repoId") or project.hf_repo)
@@ -54,6 +60,7 @@ def run_gate(
         min_useful_ratio=ratio,
         max_auto_invented=int(settings["maxAutoInvented"]),
         require_refusals=bool(settings["requireRefusals"]),
+        min_citation_grounding_rate=grounding_floor,
     )
     report["gate"] = {
         "passed": decision.passed,
@@ -73,6 +80,7 @@ def apply_gate(
     previous_report: PreviousReport,
     min_useful: int | None = None,
     min_useful_ratio: float | None = None,
+    min_citation_grounding_rate: float | None = None,
     report_path: Path | None = None,
 ) -> dict[str, Any]:
     path = report_path or Path(os.environ.get("FT_REPORT", str(project.report_path)))
@@ -83,6 +91,7 @@ def apply_gate(
         previous_report=previous_report,
         min_useful=min_useful,
         min_useful_ratio=min_useful_ratio,
+        min_citation_grounding_rate=min_citation_grounding_rate,
     )
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not decision.passed:
@@ -99,6 +108,7 @@ def run_pipeline(
     publish: PublishFn,
     min_useful: int | None = None,
     min_useful_ratio: float | None = None,
+    min_citation_grounding_rate: float | None = None,
 ) -> str:
     """gate -> export-onnx -> publish. Returns the published revision."""
     report = apply_gate(
@@ -106,6 +116,7 @@ def run_pipeline(
         previous_report=previous_report,
         min_useful=min_useful,
         min_useful_ratio=min_useful_ratio,
+        min_citation_grounding_rate=min_citation_grounding_rate,
     )
     model_dir = export(project)
     repo = os.environ.get("FT_REPO") or str(report.get("repoId") or project.hf_repo)
