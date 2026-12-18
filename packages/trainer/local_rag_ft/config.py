@@ -310,10 +310,18 @@ def validate_config(config: Any) -> None:
         raise ConfigError(
             f"trainer.exportBackend must be one of {', '.join(EXPORT_BACKENDS)}, got {backend!r}"
         )
-    gate = (trainer or {}).get("gate") or {}
+    raw_gate = (trainer or {}).get("gate")
+    if raw_gate is not None and not isinstance(raw_gate, dict):
+        raise ConfigError("trainer.gate must be an object")
+    gate = raw_gate or {}
     ratio = gate.get("minUsefulRatio")
-    if ratio is not None and not (isinstance(ratio, (int, float)) and 0 <= ratio <= 1):
+    if ratio is not None and (isinstance(ratio, bool) or not (isinstance(ratio, (int, float)) and 0 <= ratio <= 1)):
         raise ConfigError("trainer.gate.minUsefulRatio must be between 0 and 1")
     minimum = gate.get("minUseful")
-    if minimum is not None and not (isinstance(minimum, int) and minimum >= 0):
+    if minimum is not None and (isinstance(minimum, bool) or not (isinstance(minimum, int) and minimum >= 0)):
         raise ConfigError("trainer.gate.minUseful must be a non-negative integer")
+    grounding = gate.get("minCitationGroundingRate")
+    if grounding is not None and (
+        isinstance(grounding, bool) or not (isinstance(grounding, (int, float)) and 0 <= grounding <= 1)
+    ):
+        raise ConfigError("trainer.gate.minCitationGroundingRate must be between 0 and 1")

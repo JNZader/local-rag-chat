@@ -14,7 +14,7 @@ LFM_LICENSE = {"id": "other", "name": "lfm1.0"}
 
 
 def revision_for(corpus_hash: str, now: datetime | None = None) -> str:
-    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H%M")
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H%M%S")
     return f"ft-{corpus_hash[:12]}-{stamp}"
 
 

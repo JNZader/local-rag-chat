@@ -193,7 +193,7 @@ jobs:
       - name: Define the CLI shortcuts
         run: |
           {
-            echo "LOCAL_RAG_BRIDGE=node ${TOOLKIT_DIR}/packages/runtime/dist/cli/bridge.js"
+            printf 'LOCAL_RAG_BRIDGE=node "%s/packages/runtime/dist/cli/bridge.js"\n' "$TOOLKIT_DIR"
             echo "LRF_PROJECT=${TOOLKIT_DIR}/packages/trainer"
           } >> "$GITHUB_ENV"
 
@@ -256,6 +256,10 @@ jobs:
           set -euo pipefail
           REVISION=$(tr -d '[:space:]' < "${WORKDIR}/revision.txt")
           BRANCH="bot/chat-model-${REVISION}"
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')" ]; then
+            echo "a pull request for $BRANCH is already open"
+            exit 0
+          fi
           git checkout -B "$BRANCH"
           uv run --no-sync --project "$LRF_PROJECT" local-rag-ft bump \
             --config "$CONFIG_PATH" --manifest "$MANIFEST_PATH" --corpus "$CORPUS_PATH" \
@@ -264,12 +268,7 @@ jobs:
           git add -- "$MANIFEST_PATH"
           git -c user.name="$AUTHOR_NAME" -c user.email="$AUTHOR_EMAIL" \
             commit -m "chore(chat): point the small model at ${REVISION}"
-          git push -u origin "$BRANCH"
-
-          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')" ]; then
-            echo "a pull request for $BRANCH is already open"
-            exit 0
-          fi
+          git push --force-with-lease -u origin "$BRANCH"
           python3 - "${WORKDIR}/eval-report.json" "$REVISION" > pr-body.md <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1], encoding="utf-8"))

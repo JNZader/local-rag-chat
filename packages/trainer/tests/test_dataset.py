@@ -65,7 +65,7 @@ def test_same_seed_builds_the_same_rows_and_another_seed_differs(project):
 def test_answers_cite_only_the_chunk_href_and_score_faithful(project):
     split = build_dataset(project, corpus(), render=render)
     answer = next(e for e in split.train if e.kind == "answer")
-    assert answer.chunks[0]["href"] in answer.answer
+    assert any(chunk["href"] in answer.answer for chunk in answer.chunks)
     assert 'QUESTION:\n"""\n' in answer.question
     scored = score_answer(expect="answer", answer=answer.answer, chunks=list(answer.chunks), key_facts=["8406"], rubric=Rubric())
     assert scored.label == "faithful"

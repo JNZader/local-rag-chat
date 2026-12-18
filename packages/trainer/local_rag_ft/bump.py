@@ -25,5 +25,10 @@ def bump(
     manifest["fixedTotal"] = report["fixed"]["total"]
     if export_backend:
         manifest["exportBackend"] = export_backend
+    variants = manifest.get("variants")
+    if isinstance(variants, dict):
+        for entry in variants.values():
+            if isinstance(entry, dict):
+                entry["revision"] = revision
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return manifest

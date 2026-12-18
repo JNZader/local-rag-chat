@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from local_rag_ft.config import DEFAULT_REFUSAL, DEFAULT_SENTINELS
-from local_rag_ft.textutil import BARE_URL, LINK, normalize
+from local_rag_ft.textutil import (
+    BARE_URL,
+    normalize,
+    replace_markdown_links,
+    strip_code_segments,
+)
 
 Expect = Literal["answer", "refusal", "greeting"]
 Label = Literal["faithful", "partial", "invented", "refusal-correct", "refusal-wrong"]
@@ -91,12 +96,13 @@ def _bounded_includes(blob: str, needle: str) -> bool:
 
 def _link_sub(answer: str) -> tuple[str, list[str]]:
     found: list[str] = []
+    plain = strip_code_segments(answer, " ")
 
-    def keep(match: Any) -> str:
-        found.append(str(match.group(2)))
+    def keep(_label: str, href: str) -> str:
+        found.append(href)
         return " "
 
-    without = LINK.sub(keep, answer)
+    without = replace_markdown_links(plain, keep)
     for path in _BARE_BRACKET_RE.findall(without):
         found.append(path)
     without = _BARE_BRACKET_RE.sub(" ", without)
@@ -145,11 +151,8 @@ def _grounded(href: str, chunks: list[dict[str, Any]], allowed_paths: tuple[str,
 
 
 _PASSAGE_CITE_RE = re.compile(r"\[(\d+)\](?!\()")
-_CODE_TOKEN_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~|(`+)(?!`)[\s\S]*?\1(?!`)")
-
-
 def _strip_code(text: str, repl: str = "") -> str:
-    return _CODE_TOKEN_RE.sub(repl, text)
+    return strip_code_segments(text, repl)
 
 
 def extract_passage_citations(answer: str) -> list[int]:
@@ -312,7 +315,7 @@ GROUNDING_SPLIT_RE = re.compile(r"[\W_]+", re.UNICODE)
 
 def _grounding_tokens(text: str) -> set[str]:
     cleaned = _strip_code(text, " ")
-    cleaned = LINK.sub(r"\1", cleaned)
+    cleaned = replace_markdown_links(cleaned, lambda label, _href: label)
     cleaned = _PASSAGE_CITE_RE.sub(" ", cleaned)
     norm = normalize(cleaned)
     return {
@@ -324,9 +327,27 @@ def _grounding_tokens(text: str) -> set[str]:
 
 def _grounding_numbers(text: str) -> set[str]:
     cleaned = _strip_code(text, " ")
-    cleaned = LINK.sub(r"\1", cleaned)
+    cleaned = replace_markdown_links(cleaned, lambda label, _href: label)
     cleaned = _PASSAGE_CITE_RE.sub(" ", cleaned)
     return set(GROUNDING_NUM_RE.findall(cleaned))
+
+
+def _is_citation_only_segment(segment: str) -> bool:
+    if not extract_passage_citations(segment):
+        return False
+    remainder = _PASSAGE_CITE_RE.sub("", segment)
+    return not any(ch.isalnum() for ch in remainder)
+
+
+def _split_sentences_for_grounding(text: str) -> list[str]:
+    raw = [s.strip() for s in SENTENCE_SPLIT_RE.split(text) if s.strip()]
+    sentences: list[str] = []
+    for seg in raw:
+        if sentences and _is_citation_only_segment(seg):
+            sentences[-1] = f"{sentences[-1]} {seg}"
+        else:
+            sentences.append(seg)
+    return sentences
 
 
 def check_citation_grounding(
@@ -337,7 +358,7 @@ def check_citation_grounding(
 ) -> dict[str, Any]:
     """Deterministic sentence-level citation grounding check."""
     without_code = _strip_code(answer)
-    sentences = [s.strip() for s in SENTENCE_SPLIT_RE.split(without_code) if s.strip()]
+    sentences = _split_sentences_for_grounding(without_code)
     chunk_features = []
     for chunk in chunks:
         blob = " ".join(

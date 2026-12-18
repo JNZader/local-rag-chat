@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -265,18 +266,24 @@ def train(
         from local_rag_ft.evaluate import hf_generator, run_eval
 
         if discover_checkpoints(checkpoints_dir):
+            eval_tmp_root = target / "_eval_tmp"
+
             def _eval_ckpt(ckpt: Path) -> dict[str, Any]:
-                tmp_merged = target / "_eval_tmp" / ckpt.name
+                tmp_merged = eval_tmp_root / ckpt.name
                 tmp_merged.mkdir(parents=True, exist_ok=True)
                 _merge_adapter_checkpoint(project.base_model, ckpt, tmp_merged)
                 return run_eval(project, generate=hf_generator(tmp_merged, project.generation))
 
-            selection = select_best_checkpoint(
-                checkpoints_dir,
-                _eval_ckpt,
-                out_path=project.artifact("checkpoint-selection.json"),
-            )
-            _merge_adapter_checkpoint(project.base_model, selection.best, target)
-            print(f"selected checkpoint {selection.best.name} (step {selection.best_step})")
+            try:
+                selection = select_best_checkpoint(
+                    checkpoints_dir,
+                    _eval_ckpt,
+                    out_path=project.artifact("checkpoint-selection.json"),
+                )
+                _merge_adapter_checkpoint(project.base_model, selection.best, target)
+                print(f"selected checkpoint {selection.best.name} (step {selection.best_step})")
+            finally:
+                if eval_tmp_root.exists():
+                    shutil.rmtree(eval_tmp_root, ignore_errors=True)
     print(f"merged model in {target}")
     return target

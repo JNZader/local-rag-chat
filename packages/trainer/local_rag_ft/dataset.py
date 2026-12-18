@@ -206,8 +206,9 @@ def _context(
             continue
         selected.append(extra)
         budget += extra_len
-    rest = sorted(selected[1:], key=lambda chunk: str(chunk["id"]))
-    return [target, *rest]
+    selected.sort(key=lambda chunk: str(chunk["id"]))
+    rng.shuffle(selected)
+    return selected
 
 
 def _project_chunks(chunks: list[dict[str, Any]], locale: str, slug: str, limit: int) -> list[dict[str, Any]]:
@@ -370,6 +371,10 @@ def build_dataset(
             chunk, ordered, rng, int(templates["contextChunks"]), int(templates["contextCharBudget"])
         )
         prefer = str(chunk["slug"]) if index % 2 == 0 else None
+        target_pos = next(
+            (pos for pos, src in enumerate(sources, start=1) if src["id"] == chunk["id"]),
+            1,
+        )
         for query_index, query in enumerate(_answer_queries(chunk, project, templates)):
             if normalize(query) in blocked:
                 continue
@@ -380,7 +385,11 @@ def build_dataset(
                     kind="answer",
                     reason=None,
                     query=query,
-                    answer=_cite(chunk, style=str((project.config.get("prompt") or {}).get("citationStyle") or "markdown"), passage_index=1),
+                    answer=_cite(
+                        chunk,
+                        style=str((project.config.get("prompt") or {}).get("citationStyle") or "markdown"),
+                        passage_index=target_pos,
+                    ),
                     prefer_slug=prefer,
                     chunks=tuple(sources),
                 )

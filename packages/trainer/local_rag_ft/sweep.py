@@ -114,7 +114,8 @@ def run_threshold_sweep(
         effective_grid = {key: list(values) for key, values in grid.items() if values}
     else:
         effective_grid = {key: list(values) for key, values in DEFAULT_BM25_GRID.items()}
-        if bridge.embeddings_path is not None:
+        hybrid_cfg = (project.config.get("retriever") or {}).get("hybrid") or {}
+        if bridge.embeddings_path is not None and hybrid_cfg.get("enabled") is not False:
             for key, values in DEFAULT_HYBRID_GRID.items():
                 effective_grid[key] = list(values)
 

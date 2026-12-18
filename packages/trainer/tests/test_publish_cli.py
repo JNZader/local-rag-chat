@@ -11,8 +11,8 @@ REPORT = {"fixed": {"useful": 4, "total": 5, "invented": 0, "refusalsBroken": Fa
 
 
 def test_revision_names_follow_the_corpus_hash_and_clock():
-    when = datetime(2026, 3, 4, 5, 6, tzinfo=timezone.utc)
-    assert revision_for("a" * 64, when) == "ft-aaaaaaaaaaaa-202603040506"
+    when = datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
+    assert revision_for("a" * 64, when) == "ft-aaaaaaaaaaaa-20260304050607"
 
 
 def test_license_defaults_depend_on_the_base_model(project):

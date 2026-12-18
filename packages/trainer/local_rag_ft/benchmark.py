@@ -178,14 +178,24 @@ def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
                 {"role": "system", "content": system},
                 {"role": "user", "content": question},
             ]
-            encoded = tokenizer.apply_chat_template(
-                messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
-            )
+            try:
+                encoded = tokenizer.apply_chat_template(
+                    messages,
+                    add_generation_prompt=True,
+                    return_tensors="pt",
+                    return_dict=True,
+                    enable_thinking=False,
+                )
+            except TypeError:
+                encoded = tokenizer.apply_chat_template(
+                    messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
+                )
             prompt_len = encoded["input_ids"].shape[-1]
             out = model.generate(
                 **encoded,
                 max_new_tokens=int(generation["maxNewTokens"]),
                 do_sample=False,
+                repetition_penalty=float(generation["repetitionPenalty"]),
                 pad_token_id=tokenizer.eos_token_id,
             )
             return tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True)
@@ -214,7 +224,7 @@ def run_benchmark(
     candidate_name = f"{project.hf_repo} (fine-tuned)"
 
     base_gen = baseline_generate or _model_generator(baseline_ref, project.generation)
-    cand_gen = candidate_generate or hf_generator(cand_dir, project.generation)
+    cand_gen = candidate_generate or _model_generator(str(cand_dir), project.generation)
 
     baseline_report = run_eval(project, generate=base_gen, bridge=bridge, previous=None)
     candidate_report = run_eval(project, generate=cand_gen, bridge=bridge, previous=None)
