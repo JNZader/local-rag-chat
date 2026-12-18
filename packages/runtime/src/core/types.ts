@@ -69,6 +69,26 @@ export interface RetrieverConfig {
   genericTitleTokens?: string[];
   boosters?: RetrieverBoosters;
   shortcuts?: IntentShortcut[];
+  /** Optional static-embedding hybrid BM25 + cosine retrieval settings. */
+  hybrid?: HybridRetrieverConfig;
+}
+
+export interface HybridRetrieverConfig {
+  enabled?: boolean;
+  /** Score fusion mode: Reciprocal Rank Fusion ('rrf') or weighted sum ('weighted'). Default 'rrf'. */
+  fusion?: 'rrf' | 'weighted';
+  /** Weight for lexical BM25 signal. Default 0.5. */
+  bm25Weight?: number;
+  /** Weight for semantic cosine signal. Default 0.5. */
+  semanticWeight?: number;
+  /** Reciprocal Rank Fusion k constant. Default 60. */
+  rrfK?: number;
+  /** Minimum cosine similarity for semantic candidates and out-of-domain abstention. Default 0.25. */
+  minCosineScore?: number;
+  /** Minimum fused score required to return a chunk. Default 0. */
+  minHybridScore?: number;
+  /** Optional path to a static-embeddings JSON file (used by local-rag-bridge). */
+  embeddingsPath?: string;
 }
 
 export interface PromptConfig {

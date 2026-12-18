@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseChatConfig, asLocale } from '../core/config.js';
 import { createPathParser } from '../core/path.js';
 import { prepareTurn } from '../core/prepare.js';
 import { buildQuestion, buildSystemPrompt, safePreferSlug } from '../core/prompt.js';
+import { createHybridRetriever, parseStaticEmbeddings } from '../core/embeddings.js';
 import { resolveRetriever, type Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk } from '../core/types.js';
 
@@ -126,7 +127,7 @@ export function prepareCommand(
   return { items: output };
 }
 
-export const USAGE = `usage: local-rag-bridge <render|prepare> --config <rag-chat.config.json> [--corpus <corpus.json>] [--retriever <module.mjs>]
+export const USAGE = `usage: local-rag-bridge <render|prepare> --config <rag-chat.config.json> [--corpus <corpus.json>] [--embeddings <embeddings.json>] [--retriever <module.mjs>]
 
 Reads a JSON request on stdin and writes a JSON response on stdout.
 
@@ -223,9 +224,21 @@ export function runBridge(
     const corpusPath = flag(rest, '--corpus');
     if (!corpusPath) throw new BridgeError('prepare needs --corpus');
     const corpus = readCorpus(readJsonFile(corpusPath, 'corpus'));
+    let retriever = options.retriever;
+    if (!retriever) {
+      const embeddingsFlag = flag(rest, '--embeddings');
+      const configEmbeddings =
+        config.retriever?.hybrid?.enabled !== false ? config.retriever?.hybrid?.embeddingsPath : undefined;
+      const embeddingsPath =
+        embeddingsFlag ?? (configEmbeddings ? resolve(dirname(configPath), configEmbeddings) : undefined);
+      if (embeddingsPath) {
+        const model = parseStaticEmbeddings(readJsonFile(embeddingsPath, 'embeddings'));
+        retriever = createHybridRetriever(config, model);
+      }
+    }
     return {
       exitCode: 0,
-      stdout: `${JSON.stringify(prepareCommand(config, corpus, payload, { retriever: options.retriever }))}\n`,
+      stdout: `${JSON.stringify(prepareCommand(config, corpus, payload, { retriever }))}\n`,
       stderr: '',
     };
   } catch (error) {

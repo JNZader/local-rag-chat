@@ -132,3 +132,37 @@ class TestRealNodeCli:
         command = resolve_bridge_command(project.config)
         assert command == ["node", str(built_bridge)]
         assert Bridge.from_project(project).prepare([{"id": "x", "query": "hi", "locale": "en"}])[0]["kind"] == "canned"
+
+def test_bridge_passes_embeddings_flag_for_hybrid_parity(project, tmp_path):
+    emb = tmp_path / "static-embeddings.json"
+    emb.write_text(
+        json.dumps(
+            {
+                "dim": 3,
+                "vectors": {
+                    "widget": [1, 0, 0],
+                    "widgets": [1, 0, 0],
+                    "contraption": [0.98, 0.1, 0],
+                    "weather": [0, 0, 1],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge = Bridge.from_project(project)
+    hybrid_bridge = Bridge(
+        command=bridge.command,
+        config_path=bridge.config_path,
+        corpus_path=bridge.corpus_path,
+        embeddings_path=emb,
+    )
+    items = hybrid_bridge.prepare(
+        [
+            {"id": "syn", "query": "tell me about contraptions", "locale": "en", "path": "/", "priorQuery": None},
+            {"id": "ood", "query": "weather tomorrow", "locale": "en", "path": "/", "priorQuery": None},
+        ]
+    )
+    assert items[0]["kind"] == "generate"
+    assert items[0]["chunks"][0]["slug"] == "widgets"
+    assert items[1]["kind"] == "canned"
+    assert items[1]["reason"] == "no-evidence"

@@ -57,14 +57,33 @@ def resolve_bridge_command(
 
 
 class Bridge:
-    def __init__(self, command: list[str], config_path: Path, corpus_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        command: list[str],
+        config_path: Path,
+        corpus_path: Path | None = None,
+        embeddings_path: Path | None = None,
+    ) -> None:
         self.command = command
         self.config_path = Path(config_path)
         self.corpus_path = Path(corpus_path) if corpus_path else None
+        self.embeddings_path = Path(embeddings_path) if embeddings_path else None
 
     @classmethod
     def from_project(cls, project: Any) -> Bridge:
-        return cls(resolve_bridge_command(project.config), project.config_path, project.corpus_path)
+        hybrid = (project.config.get("retriever") or {}).get("hybrid") or {}
+        emb_rel = hybrid.get("embeddingsPath") if hybrid.get("enabled", True) else None
+        emb_path = (
+            (project.config_path.parent / emb_rel).resolve()
+            if isinstance(emb_rel, str) and emb_rel
+            else None
+        )
+        return cls(
+            resolve_bridge_command(project.config),
+            project.config_path,
+            project.corpus_path,
+            embeddings_path=emb_path,
+        )
 
     def _call(self, sub: str, payload: dict[str, Any], extra: list[str]) -> dict[str, Any]:
         argv = [*self.command, sub, "--config", str(self.config_path), *extra]
@@ -103,5 +122,8 @@ class Bridge:
         """Run production retrieval and gates for each request."""
         if self.corpus_path is None:
             raise BridgeError("prepare needs a corpus path")
-        result = self._call("prepare", {"items": requests}, ["--corpus", str(self.corpus_path)])
+        extra = ["--corpus", str(self.corpus_path)]
+        if self.embeddings_path is not None:
+            extra.extend(["--embeddings", str(self.embeddings_path)])
+        result = self._call("prepare", {"items": requests}, extra)
         return result["items"]
