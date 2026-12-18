@@ -77,9 +77,9 @@ def lfm_export_command(request: ExportRequest) -> list[str]:
         "uv",
         "run",
         "lfm2-export",
-        str(request.merged),
+        str(request.merged.resolve()),
         "--output-dir",
-        str(request.work),
+        str(request.work.resolve()),
         "--output-name",
         request.output_name,
         "--precision",
@@ -215,14 +215,22 @@ class LfmOnnxExportBackend:
         return vendor
 
     def export(self, request: ExportRequest) -> Path:
-        exporter = self.ensure_exporter(request.vendor)
-        if request.work.exists():
-            shutil.rmtree(request.work)
-        request.work.mkdir(parents=True)
+        resolved_request = ExportRequest(
+            merged=request.merged.resolve(),
+            work=request.work.resolve(),
+            vendor=request.vendor.resolve(),
+            base_model=request.base_model,
+            output_name=request.output_name,
+            block_size=request.block_size,
+        )
+        exporter = self.ensure_exporter(resolved_request.vendor)
+        if resolved_request.work.exists():
+            shutil.rmtree(resolved_request.work)
+        resolved_request.work.mkdir(parents=True)
         env = os.environ.copy()
         env["CUDA_VISIBLE_DEVICES"] = ""  # keep the exporter's torch off the training GPU
-        self.runner(lfm_export_command(request), cwd=exporter, env=env, check=True)
-        model_dir = request.work / "exports" / request.output_name
+        self.runner(lfm_export_command(resolved_request), cwd=exporter, env=env, check=True)
+        model_dir = resolved_request.work / "exports" / resolved_request.output_name
         layer_types = layer_types_from_config(model_dir)
         return finalize(
             model_dir,

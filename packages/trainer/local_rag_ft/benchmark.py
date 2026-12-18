@@ -123,40 +123,51 @@ def render_comparison_markdown(comparison: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _is_onnx_dir(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    if any(path.glob("*.onnx")):
+        return True
+    onnx_sub = path / "onnx"
+    return onnx_sub.is_dir() and any(onnx_sub.glob("*.onnx"))
+
+
 def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
     """Load either a local merged dir, HF causal LM, or ONNXRuntime optimum model."""
     path = Path(model_ref)
-    if path.is_dir():
-        return hf_generator(path, generation)
-    if "onnx" in model_ref.lower():
+    is_onnx = _is_onnx_dir(path) or (not path.is_dir() and "onnx" in model_ref.lower())
+    if is_onnx:
         try:
             from optimum.onnxruntime import ORTModelForCausalLM
             from transformers import AutoTokenizer
+        except ImportError as exc:
+            raise RuntimeError(
+                f"ONNX model {model_ref!r} requires optimum[onnxruntime] and transformers; "
+                "install the 'optimum' extra."
+            ) from exc
 
-            tokenizer = AutoTokenizer.from_pretrained(model_ref)
-            model = ORTModelForCausalLM.from_pretrained(model_ref)
+        tokenizer = AutoTokenizer.from_pretrained(model_ref)
+        model = ORTModelForCausalLM.from_pretrained(model_ref)
 
-            def _gen_onnx(system: str, question: str) -> str:
-                messages = [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": question},
-                ]
-                encoded = tokenizer.apply_chat_template(
-                    messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
-                )
-                prompt_len = encoded["input_ids"].shape[-1]
-                out = model.generate(
-                    **encoded,
-                    max_new_tokens=int(generation["maxNewTokens"]),
-                    do_sample=False,
-                    pad_token_id=tokenizer.eos_token_id,
-                )
-                return tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True)
+        def _gen_onnx(system: str, question: str) -> str:
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": question},
+            ]
+            encoded = tokenizer.apply_chat_template(
+                messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
+            )
+            prompt_len = encoded["input_ids"].shape[-1]
+            out = model.generate(
+                **encoded,
+                max_new_tokens=int(generation["maxNewTokens"]),
+                do_sample=False,
+                pad_token_id=tokenizer.eos_token_id,
+            )
+            return tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True)
 
-            return _gen_onnx
-        except ImportError:
-            pass
-    return hf_generator(Path(model_ref), generation)
+        return _gen_onnx
+    return hf_generator(path, generation)
 
 
 def run_benchmark(

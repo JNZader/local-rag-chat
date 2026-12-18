@@ -51,15 +51,50 @@ def _require_targets(model: object, targets: list[str]) -> None:
         )
 
 
+def _extract_token_ids(encoded: Any) -> list[int]:
+    if isinstance(encoded, dict) or (hasattr(encoded, "keys") and "input_ids" in encoded):
+        ids = encoded["input_ids"]
+    elif hasattr(encoded, "input_ids"):
+        ids = encoded.input_ids
+    else:
+        ids = encoded
+    if ids and isinstance(ids[0], (list, tuple)):
+        return list(ids[0])
+    return list(ids)
+
+
+def _detect_precision() -> tuple[bool, bool]:
+    """Return (use_bf16, use_fp16) based on available CUDA hardware."""
+    import torch
+
+    if torch.cuda.is_available():
+        if getattr(torch.cuda, "is_bf16_supported", lambda: False)():
+            return True, False
+        return False, True
+    return False, False
+
+
+def _preferred_dtype():
+    import torch
+
+    use_bf16, use_fp16 = _detect_precision()
+    if use_bf16:
+        return torch.bfloat16
+    if use_fp16:
+        return torch.float16
+    return torch.float32
+
+
 def fit_rows(rows: list[dict[str, Any]], tokenizer: Any, max_len: int) -> list[dict[str, Any]]:
     kept: list[dict[str, Any]] = []
     skipped = 0
     for row in rows:
         messages = row["messages"]
         try:
-            ids = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=False)
+            encoded = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=False)
         except TypeError:
-            ids = tokenizer.apply_chat_template(messages, tokenize=True)
+            encoded = tokenizer.apply_chat_template(messages, tokenize=True)
+        ids = _extract_token_ids(encoded)
         if len(ids) <= max_len:
             kept.append({"messages": messages})
         else:
@@ -73,13 +108,15 @@ def fit_rows(rows: list[dict[str, Any]], tokenizer: Any, max_len: int) -> list[d
 def _sft_config(output_dir: str, lora: dict[str, Any], seed: int):
     from trl import SFTConfig
 
+    use_bf16, use_fp16 = _detect_precision()
     common = {
         "output_dir": output_dir,
         "num_train_epochs": lora["epochs"],
         "per_device_train_batch_size": lora["batchSize"],
         "gradient_accumulation_steps": lora["gradientAccumulation"],
         "learning_rate": lora["learningRate"],
-        "bf16": True,
+        "bf16": use_bf16,
+        "fp16": use_fp16,
         "packing": False,
         "seed": seed,
         "logging_steps": 10,
@@ -89,10 +126,10 @@ def _sft_config(output_dir: str, lora: dict[str, Any], seed: int):
     }
     length = lora["maxSeqLength"]
     attempts = (
-        {"max_length": length, "completion_only_loss": True},
-        {"max_seq_length": length, "completion_only_loss": True},
         {"max_length": length, "assistant_only_loss": True},
         {"max_seq_length": length, "assistant_only_loss": True},
+        {"max_length": length, "completion_only_loss": True},
+        {"max_seq_length": length, "completion_only_loss": True},
     )
     for extra in attempts:
         try:
@@ -132,7 +169,7 @@ def _train_trl(project: Project, kept: list[dict[str, Any]], out: Path) -> None:
     lora = project.lora
     base = project.base_model
     tokenizer = AutoTokenizer.from_pretrained(base)
-    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16, device_map="auto")
+    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=_preferred_dtype(), device_map="auto")
     _require_targets(model, lora["targetModules"])
     peft_config = LoraConfig(
         r=lora["rank"],
@@ -158,7 +195,7 @@ def _train_unsloth(fast: Any, project: Project, kept: list[dict[str, Any]], out:
     model, tokenizer = fast.from_pretrained(
         model_name=project.base_model,
         max_seq_length=lora["maxSeqLength"],
-        dtype=torch.bfloat16,
+        dtype=_preferred_dtype(),
         load_in_4bit=False,
     )
     _require_targets(model, lora["targetModules"])
@@ -182,7 +219,7 @@ def _merge_adapter_checkpoint(base_model: str, checkpoint: Path, out: Path) -> N
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(base_model)
-    base = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=torch.bfloat16, device_map="auto")
+    base = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=_preferred_dtype(), device_map="auto")
     merged = PeftModel.from_pretrained(base, str(checkpoint)).merge_and_unload()
     merged.save_pretrained(out)
     tokenizer.save_pretrained(out)

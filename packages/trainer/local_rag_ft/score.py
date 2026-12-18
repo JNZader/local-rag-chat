@@ -105,12 +105,17 @@ def _grounded(href: str, chunks: list[dict[str, Any]], allowed_paths: tuple[str,
 
 
 _PASSAGE_CITE_RE = re.compile(r"\[(\d+)\](?!\()")
+_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
 _CODE_SPAN_RE = re.compile(r"`[^`]*`")
+
+
+def _strip_code(text: str, repl: str = "") -> str:
+    return _CODE_SPAN_RE.sub(repl, _FENCED_CODE_RE.sub(repl, text))
 
 
 def extract_passage_citations(answer: str) -> list[int]:
     """Return unique 1-based numeric passage citations like [1], [2] in order."""
-    without_code = _CODE_SPAN_RE.sub("", answer)
+    without_code = _strip_code(answer)
     seen: set[int] = set()
     cited: list[int] = []
     for match in _PASSAGE_CITE_RE.finditer(without_code):
@@ -153,10 +158,16 @@ def is_greeting_answer(answer: str, rubric: Rubric | None = None) -> bool:
     return bool(set(normalize(stripped).split()) & set(rubric.greeting_tokens))
 
 
+def _contains_fact(haystack: str, needle: str) -> bool:
+    prefix = r"(?<!\w)" if needle[0].isalnum() else ""
+    suffix = r"(?!\w)" if needle[-1].isalnum() else ""
+    return re.search(prefix + re.escape(needle) + suffix, haystack) is not None
+
+
 def fact_overlap(answer: str, key_facts: list[str]) -> tuple[int, int]:
     haystack = normalize(answer)
-    usable = [fact for fact in key_facts if normalize(fact)]
-    matched = sum(1 for fact in usable if normalize(fact) in haystack)
+    usable = [normalize(fact) for fact in key_facts if normalize(fact)]
+    matched = sum(1 for fact in usable if _contains_fact(haystack, fact))
     return matched, len(usable)
 
 
@@ -187,6 +198,13 @@ def score_answer(
         return Score(label, 0, 0)
 
     matched, total = fact_overlap(answer, key_facts)
+    if rubric.validate_passage_citations:
+        grounding = check_citation_grounding(answer, chunks)
+        ungrounded = grounding["ungroundedCitations"]
+        if any(item["reason"] in {"out-of-range", "number-mismatch"} for item in ungrounded):
+            return Score("invented", matched, total)
+        if grounding["ungroundedSentences"] > 0:
+            return Score("partial", matched, total)
     label = "faithful" if matched == total else "partial"
     return Score(label, matched, total)
 
@@ -235,31 +253,38 @@ def faithfulness_breakdown(
 
 _GROUNDING_STOPWORDS = frozenset({
     "the", "and", "for", "with", "your", "you", "what", "how", "where", "when", "which", "who",
-    "why", "does", "did", "have", "has", "about", "from", "that", "this", "are", "was", "were",
-    "been", "can", "will", "not", "but", "into", "than", "then", "also", "more", "some", "such",
-    "que", "cual", "cuales", "como", "donde", "cuando", "los", "las", "una", "unos", "unas",
-    "del", "son", "por", "con", "para", "sobre", "sus", "tiene", "tienen", "hace", "era", "pero",
-    "mas", "muy", "sin", "esto", "eso", "esta", "este", "ese", "esa",
+    "whom", "whose", "why", "does", "did", "have", "has", "about", "from", "that", "this", "are",
+    "was", "do", "or", "if", "at", "on", "in", "of", "to", "is", "it", "be", "as", "an", "my",
+    "we", "he", "so",
+    "que", "cual", "cuales", "como", "donde", "cuando", "el", "la", "los", "las", "lo", "un",
+    "una", "unos", "unas", "de", "del", "al", "en", "es", "son", "por", "con", "para", "sobre",
+    "me", "te", "se", "mi", "mis", "tu", "tus", "su", "sus", "tenes", "tienes", "tengo", "tiene",
+    "tienen", "hace", "hiciste", "hizo", "era", "ya", "yo", "si", "ni", "no", "ok", "va", "ve",
+    "oy", "eh",
+    "but", "not", "can", "will", "would", "could", "should", "into", "onto", "over", "under",
+    "also", "just", "very", "more", "most", "some", "such", "than", "then", "them", "they",
+    "their", "there", "these", "those", "been", "being", "were",
+    "pero", "mas", "muy", "sin", "esto", "eso", "esta", "este", "ese", "esa",
 })
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 GROUNDING_NUM_RE = re.compile(r"\b\d[\d.,]*\b")
-GROUNDING_WORD_RE = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
+GROUNDING_SPLIT_RE = re.compile(r"[\W_]+", re.UNICODE)
 
 
 def _grounding_tokens(text: str) -> set[str]:
-    cleaned = _CODE_SPAN_RE.sub(" ", text)
+    cleaned = _strip_code(text, " ")
     cleaned = LINK.sub(r"\1", cleaned)
     cleaned = _PASSAGE_CITE_RE.sub(" ", cleaned)
     norm = normalize(cleaned)
     return {
         token
-        for token in GROUNDING_WORD_RE.findall(norm)
-        if token not in _GROUNDING_STOPWORDS
+        for token in GROUNDING_SPLIT_RE.split(norm)
+        if len(token) >= 3 and not token.isdigit() and token not in _GROUNDING_STOPWORDS
     }
 
 
 def _grounding_numbers(text: str) -> set[str]:
-    cleaned = _CODE_SPAN_RE.sub(" ", text)
+    cleaned = _strip_code(text, " ")
     cleaned = LINK.sub(r"\1", cleaned)
     cleaned = _PASSAGE_CITE_RE.sub(" ", cleaned)
     return set(GROUNDING_NUM_RE.findall(cleaned))
@@ -272,7 +297,7 @@ def check_citation_grounding(
     min_overlap: float = 0.2,
 ) -> dict[str, Any]:
     """Deterministic sentence-level citation grounding check."""
-    without_code = _CODE_SPAN_RE.sub("", answer)
+    without_code = _strip_code(answer)
     sentences = [s.strip() for s in SENTENCE_SPLIT_RE.split(without_code) if s.strip()]
     chunk_features = []
     for chunk in chunks:
@@ -314,7 +339,7 @@ def check_citation_grounding(
             chunk_tokens, chunk_numbers = chunk_features[cid - 1]
             matched = len(sent_tokens & chunk_tokens)
             overlap = (matched / len(sent_tokens)) if sent_tokens else 1.0
-            number_mismatch = bool(sent_numbers) and not bool(sent_numbers & chunk_numbers)
+            number_mismatch = bool(sent_numbers - chunk_numbers)
             if number_mismatch:
                 sentence_ok = False
                 ungrounded_citations.append(

@@ -80,6 +80,7 @@ def rewrite_cache_io_to_fp16(model: onnx.ModelProto) -> int:
             continue
         fp32_name = f"{value.name}__fp32"
         _rename_outputs(graph, value.name, fp32_name)
+        _rename_inputs(graph, value.name, fp32_name)
         value.type.tensor_type.elem_type = TensorProto.FLOAT16
         cast = helper.make_node(
             "Cast",

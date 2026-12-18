@@ -28,18 +28,30 @@ def _full_rank(item: dict[str, Any]) -> tuple[int, int, int, float]:
     return (faith_score, not_invented, matched, grounding)
 
 
-def _retrieval_rank(item: dict[str, Any]) -> tuple[float, ...]:
-    expect = str(item.get("expect") or "answer")
+def _compare_retrieval_pair(b_item: dict[str, Any], c_item: dict[str, Any]) -> int:
+    expect = str(c_item.get("expect") or b_item.get("expect") or "answer")
     if expect == "refusal":
-        return (1.0 if item.get("abstentionCorrect") else 0.0,)
-    if item.get("relevantChunkIds"):
-        return (
-            float(item.get("hitAtK") or 0.0),
-            float(item.get("reciprocalRank") or 0.0),
-            float(item.get("recallAtK") or 0.0),
-            1.0 if item.get("covered") else 0.0,
+        b_val = 1.0 if b_item.get("abstentionCorrect") else 0.0
+        c_val = 1.0 if c_item.get("abstentionCorrect") else 0.0
+        return 1 if c_val > b_val else (-1 if c_val < b_val else 0)
+    both_labeled = bool(b_item.get("relevantChunkIds")) and bool(c_item.get("relevantChunkIds"))
+    if both_labeled:
+        b_key = (
+            float(b_item.get("hitAtK") or 0.0),
+            float(b_item.get("reciprocalRank") or 0.0),
+            float(b_item.get("recallAtK") or 0.0),
+            1.0 if b_item.get("covered") else 0.0,
         )
-    return (1.0 if item.get("covered") else 0.0,)
+        c_key = (
+            float(c_item.get("hitAtK") or 0.0),
+            float(c_item.get("reciprocalRank") or 0.0),
+            float(c_item.get("recallAtK") or 0.0),
+            1.0 if c_item.get("covered") else 0.0,
+        )
+    else:
+        b_key = (1.0 if b_item.get("covered") else 0.0,)
+        c_key = (1.0 if c_item.get("covered") else 0.0,)
+    return 1 if c_key > b_key else (-1 if c_key < b_key else 0)
 
 
 def _source_diff(base_ids: list[str], cand_ids: list[str]) -> dict[str, list[str]]:
@@ -124,12 +136,15 @@ def diff_reports(
     unchanged: list[str] = []
     source_changes: list[dict[str, Any]] = []
 
-    rank_fn = _retrieval_rank if retrieval else _full_rank
     for qid in common_ids:
         b_item = base_items[qid]
         c_item = cand_items[qid]
-        b_rank = rank_fn(b_item)
-        c_rank = rank_fn(c_item)
+        if retrieval:
+            cmp = _compare_retrieval_pair(b_item, c_item)
+        else:
+            b_rank = _full_rank(b_item)
+            c_rank = _full_rank(c_item)
+            cmp = 1 if c_rank > b_rank else (-1 if c_rank < b_rank else 0)
         b_sources = list(b_item.get("sourceIds") or [])
         c_sources = list(c_item.get("sourceIds") or [])
         sdiff = _source_diff(b_sources, c_sources)
@@ -145,9 +160,9 @@ def diff_reports(
             "candidate": _snapshot(c_item, retrieval),
             "sourceDiff": sdiff,
         }
-        if c_rank > b_rank:
+        if cmp > 0:
             wins.append(entry)
-        elif c_rank < b_rank:
+        elif cmp < 0:
             regressions.append(entry)
         else:
             unchanged.append(qid)

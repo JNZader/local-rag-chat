@@ -147,7 +147,26 @@ jobs:
         run: nvidia-smi
 
       - name: Remove artifacts from a previous run
-        run: rm -rf "$WORKDIR"
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKDIR:-}" ]; then
+            echo "WORKDIR must not be empty" >&2
+            exit 1
+          fi
+          ws_real="$(realpath -m "$GITHUB_WORKSPACE")"
+          wd_real="$(realpath -m "$WORKDIR")"
+          if [ "$wd_real" = "/" ] || [ "$wd_real" = "$ws_real" ]; then
+            echo "Refusing to remove unsafe WORKDIR: $wd_real" >&2
+            exit 1
+          fi
+          case "$wd_real" in
+            "$ws_real"/*) ;;
+            *)
+              echo "Refusing to remove WORKDIR outside workspace: $wd_real" >&2
+              exit 1
+              ;;
+          esac
+          rm -rf -- "$wd_real"
 
       - name: Build the bridge CLI
         working-directory: .local-rag-chat/packages/runtime

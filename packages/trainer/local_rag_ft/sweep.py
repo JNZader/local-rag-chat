@@ -62,21 +62,38 @@ def _pareto_frontier(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return frontier
 
 
-def _config_snippet(overrides: dict[str, float]) -> dict[str, Any]:
+_FALLBACK_KEYS = frozenset({
+    "typoTolerance", "prefixMatching", "typoWeight", "prefixWeight", "minPrefixLength", "maxPrefixExpansions",
+})
+_HYBRID_KEYS = frozenset({
+    "enabled", "fusion", "bm25Weight", "semanticWeight", "rrfK",
+    "minCosineScore", "minHybridScore", "minSemanticOnlyCosine", "semanticLexicalFloor",
+})
+_BOOSTER_KEYS = frozenset({
+    "titleBonus", "preferSlug", "phraseBoost", "titleCooccurrenceBoost",
+})
+
+
+def _config_snippet(overrides: dict[str, Any]) -> dict[str, Any]:
     snippet: dict[str, Any] = {}
-    fallback: dict[str, float] = {}
-    hybrid: dict[str, float] = {}
+    fallback: dict[str, Any] = {}
+    hybrid: dict[str, Any] = {}
+    boosters: dict[str, Any] = {}
     for key, val in overrides.items():
-        if key in {"typoWeight", "prefixWeight"}:
+        if key in _FALLBACK_KEYS:
             fallback[key] = val
-        elif key in {"minCosineScore", "minHybridScore", "minSemanticOnlyCosine", "semanticLexicalFloor"}:
+        elif key in _HYBRID_KEYS:
             hybrid[key] = val
+        elif key in _BOOSTER_KEYS:
+            boosters[key] = val
         else:
             snippet[key] = val
     if fallback:
         snippet["fallback"] = fallback
     if hybrid:
         snippet["hybrid"] = hybrid
+    if boosters:
+        snippet["boosters"] = boosters
     return {"retriever": snippet}
 
 

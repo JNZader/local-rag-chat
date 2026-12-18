@@ -29,9 +29,11 @@ publish = [
   "huggingface_hub>=0.26",
 ]
 export = [
+  "onnx>=1.17",
   "onnxruntime>=1.30",
 ]
 optimum = [
+  "onnx>=1.17",
   "optimum[exporters]>=1.23",
   "onnxruntime>=1.30",
 ]

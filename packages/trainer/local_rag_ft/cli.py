@@ -190,11 +190,15 @@ def cmd_eval_retrieval(args: argparse.Namespace) -> int:
     import json
     from local_rag_ft.retrieval_eval import run_retrieval_eval, write_retrieval_report
 
+    k = getattr(args, "k", None)
+    if k is not None and k <= 0:
+        raise ConfigError(f"--k must be a positive integer, got {k}")
     project = _project(args)
-    report = run_retrieval_eval(project, k=getattr(args, "k", None))
+    report = run_retrieval_eval(project, k=k)
     out_path = Path(args.out) if getattr(args, "out", None) else project.artifact("retrieval-eval-report.json")
-    write_retrieval_report(report, out_path)
-    if getattr(args, "as_json", False):
+    as_json = bool(getattr(args, "as_json", False))
+    write_retrieval_report(report, out_path, quiet=as_json)
+    if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

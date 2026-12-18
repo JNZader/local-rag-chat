@@ -59,6 +59,8 @@ def score_retrieval_items(
     k: int | None = None,
 ) -> dict[str, Any]:
     """Score bridge prepare outputs without running LLM inference."""
+    if k is not None and k <= 0:
+        raise ValueError(f"k must be a positive integer, got {k}")
     by_id = {str(item["id"]): item for item in prepared_items}
     scored_items: list[dict[str, Any]] = []
 
@@ -168,9 +170,11 @@ def run_retrieval_eval(
     }
 
 
-def write_retrieval_report(report: dict[str, Any], path: Path) -> None:
+def write_retrieval_report(report: dict[str, Any], path: Path, *, quiet: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if quiet:
+        return
     m = report["metrics"]
     hit_str = f"hit@k={m['hitAtK']:.3f} mrr={m['mrr']:.3f} recall@k={m['recallAtK']:.3f}" if m["labeledTotal"] else "labeled=0"
     print(

@@ -51,6 +51,19 @@ def required_useful(total: int, min_useful: int | None, min_ratio: float | None)
     return required
 
 
+def citation_grounding_rate(items: list[dict[str, Any]]) -> float | None:
+    cited = 0
+    grounded = 0
+    for item in items:
+        cg = item.get("citationGrounding")
+        if isinstance(cg, dict):
+            cited += int(cg.get("citedSentences") or 0)
+            grounded += int(cg.get("groundedSentences") or 0)
+    if cited == 0:
+        return None
+    return grounded / cited
+
+
 def decide(
     *,
     fixed_items: list[dict[str, Any]],
@@ -60,6 +73,7 @@ def decide(
     min_useful_ratio: float | None = None,
     max_auto_invented: int = 0,
     require_refusals: bool = True,
+    min_citation_grounding_rate: float | None = None,
 ) -> GateDecision:
     total = len(fixed_items)
     useful = useful_count(fixed_items)
@@ -78,6 +92,12 @@ def decide(
         reasons.append(f"invented {invented} exceeds {previous_invented} from the published model")
     if auto_invented > max_auto_invented:
         reasons.append(f"questions about changed content with an invented URL: {auto_invented}")
+    if min_citation_grounding_rate is not None:
+        rate = citation_grounding_rate(fixed_items)
+        if rate is not None and rate < min_citation_grounding_rate:
+            reasons.append(
+                f"citation grounding rate {rate:.3f} is below the required {min_citation_grounding_rate:.3f}"
+            )
     return GateDecision(
         passed=not reasons,
         reasons=tuple(reasons),
