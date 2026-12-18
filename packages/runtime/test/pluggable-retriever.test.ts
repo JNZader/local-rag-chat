@@ -24,7 +24,7 @@ describe('pluggable Retriever interface', () => {
     expect(res.scored?.[0]?.score).toBeGreaterThan(0);
   });
 
-  it('prepareTurn accepts a minimal custom Retriever without a tokenizer and preserves greeting gating', () => {
+  it('prepareTurn accepts a minimal custom Retriever without a tokenizer and preserves greeting gating', async () => {
     const custom: Retriever = {
       retrieve: vi.fn<Retriever['retrieve']>((_query, chunks, locale) => {
         const picked = chunks.filter((c) => c.locale === locale).slice(0, 1);
@@ -37,7 +37,7 @@ describe('pluggable Retriever interface', () => {
       }),
     };
 
-    const greeting = prepareTurn({
+    const greeting = await prepareTurn({
       config,
       query: 'hello',
       locale: 'en',
@@ -48,7 +48,7 @@ describe('pluggable Retriever interface', () => {
     if (greeting.kind === 'canned') expect(greeting.reason).toBe('greeting');
     expect(custom.retrieve).not.toHaveBeenCalled();
 
-    const turn = prepareTurn({
+    const turn = await prepareTurn({
       config,
       query: 'completely unrelated query',
       locale: 'en',
@@ -92,10 +92,10 @@ describe('pluggable Retriever interface', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
-  it('resolveRetriever falls back to BM25 when no custom retriever is passed', () => {
+  it('resolveRetriever falls back to BM25 when no custom retriever is passed', async () => {
     const fallback = resolveRetriever(config);
     expect(fallback.tokenizer).toBeDefined();
-    expect(fallback.retrieve('widgets', corpus, 'en').chunks.length).toBeGreaterThan(0);
+    expect((await fallback.retrieve('widgets', corpus, 'en')).chunks.length).toBeGreaterThan(0);
   });
 
   it('prepareCommand and local-rag-bridge --retriever maintain exact prompt/retrieval parity', async () => {
@@ -108,7 +108,7 @@ describe('pluggable Retriever interface', () => {
       }),
     };
     const payload = { items: [{ id: 'q1', query: 'unmatched phrase', locale: 'en', path: '/' }] };
-    const inProcess = prepareCommand(config, corpus, payload, { retriever: custom });
+    const inProcess = await prepareCommand(config, corpus, payload, { retriever: custom });
     expect(inProcess.items[0]?.kind).toBe('generate');
 
     const dir = mkdtempSync(join(tmpdir(), 'rag-retriever-'));

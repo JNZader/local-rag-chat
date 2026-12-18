@@ -49,6 +49,26 @@ export interface RetrieverBoosters {
   slugs?: Record<string, number>;
 }
 
+/**
+ * Approximate matching tried only when exact BM25 retrieval returns no chunk.
+ * Both passes are on by default; a fallback result is kept only when every
+ * informative query token resolves to corpus vocabulary.
+ */
+export interface RetrieverFallbackConfig {
+  /** Correct misspelled tokens within a bounded edit distance. Default true. */
+  typoTolerance?: boolean;
+  /** Expand tokens of at least `minPrefixLength` characters to indexed terms they prefix. Default true. */
+  prefixMatching?: boolean;
+  /** Score multiplier for typo-corrected tokens. Default 0.5. */
+  typoWeight?: number;
+  /** Score multiplier for prefix-expanded tokens. Default 0.6. */
+  prefixWeight?: number;
+  /** Shortest token that may be expanded as a prefix. Default 4. */
+  minPrefixLength?: number;
+  /** Skip a prefix that expands to more indexed terms than this. Default 8. */
+  maxPrefixExpansions?: number;
+}
+
 export interface RetrieverConfig {
   topK?: number;
   /** Fraction of the current question's tokens a chunk must contain to qualify. */
@@ -71,6 +91,8 @@ export interface RetrieverConfig {
   shortcuts?: IntentShortcut[];
   /** Optional static-embedding hybrid BM25 + cosine retrieval settings. */
   hybrid?: HybridRetrieverConfig;
+  /** Prefix and typo fallback used only when exact matching finds nothing. */
+  fallback?: RetrieverFallbackConfig;
 }
 
 export interface HybridRetrieverConfig {
@@ -213,6 +235,9 @@ export interface ScoredChunk {
   score: number;
 }
 
+/** Which approximate pass produced a fallback result. */
+export type RetrievalFallback = 'prefix' | 'typo' | 'mixed';
+
 /** What retrieval produced for one query. */
 export interface RetrievalResult {
   chunks: QaChunk[];
@@ -222,6 +247,8 @@ export interface RetrievalResult {
   coreTokens: string[];
   /** True when a shortcut rule produced the result instead of ranking. */
   shortcut: string | null;
+  /** Set when the result came from the prefix/typo fallback instead of exact matching. */
+  fallback?: RetrievalFallback | null;
 }
 
 export type PreparedTurn =

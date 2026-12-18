@@ -93,17 +93,18 @@ export interface PrepareCommandOptions {
   retriever?: Retriever;
 }
 
-export function prepareCommand(
+export async function prepareCommand(
   config: ChatConfig,
   corpus: readonly QaChunk[],
   payload: unknown,
   options: PrepareCommandOptions = {}
-): { items: PrepareItemOutput[] } {
+): Promise<{ items: PrepareItemOutput[] }> {
   const retriever = resolveRetriever(config, options.retriever);
   const parsePath = pathParserFor(config);
-  const output = items(payload, 'prepare').map((item): PrepareItemOutput => {
+  const output: PrepareItemOutput[] = [];
+  for (const item of items(payload, 'prepare')) {
     const locale = asLocale(config, typeof item.locale === 'string' ? item.locale : null);
-    const turn = prepareTurn({
+    const turn = await prepareTurn({
       config,
       query: item.query as string,
       priorQuery: typeof item.priorQuery === 'string' ? item.priorQuery : null,
@@ -114,16 +115,17 @@ export function prepareCommand(
       retriever,
     });
     if (turn.kind === 'canned') {
-      return { id: item.id as string, kind: 'canned', reason: turn.reason, text: turn.text, chunks: [] };
+      output.push({ id: item.id as string, kind: 'canned', reason: turn.reason, text: turn.text, chunks: [] });
+    } else {
+      output.push({
+        id: item.id as string,
+        kind: 'generate',
+        system: turn.system,
+        question: turn.question,
+        chunks: turn.chunks,
+      });
     }
-    return {
-      id: item.id as string,
-      kind: 'generate',
-      system: turn.system,
-      question: turn.question,
-      chunks: turn.chunks,
-    };
-  });
+  }
   return { items: output };
 }
 
@@ -195,12 +197,16 @@ export async function loadCustomRetriever(modulePath: string, config: ChatConfig
   return candidate;
 }
 
-/** Pure entry point: argv and the stdin text in, stdout/stderr text and exit code out. */
-export function runBridge(
+/**
+ * Entry point: argv and the stdin text in, stdout/stderr text and exit code out.
+ * Async because retrievers may resolve asynchronously. Custom retriever modules
+ * passed with `--retriever` are loaded only by `runBridgeAsync`.
+ */
+export async function runBridge(
   argv: readonly string[],
   stdin: () => string,
   options: BridgeRunOptions = {}
-): BridgeResult {
+): Promise<BridgeResult> {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     return { exitCode: command ? 0 : 1, stdout: command ? USAGE : '', stderr: command ? '' : USAGE };
@@ -238,7 +244,7 @@ export function runBridge(
     }
     return {
       exitCode: 0,
-      stdout: `${JSON.stringify(prepareCommand(config, corpus, payload, { retriever }))}\n`,
+      stdout: `${JSON.stringify(await prepareCommand(config, corpus, payload, { retriever }))}\n`,
       stderr: '',
     };
   } catch (error) {
@@ -262,12 +268,12 @@ export async function runBridgeAsync(
         if (!configPath) throw new BridgeError('missing --config');
         const config = parseChatConfig(readJsonFile(configPath, 'config'));
         const retriever = await loadCustomRetriever(retrieverPath, config);
-        return runBridge(argv, stdin, { retriever });
+        return await runBridge(argv, stdin, { retriever });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { exitCode: 1, stdout: '', stderr: `${JSON.stringify({ error: message })}\n` };
     }
   }
-  return runBridge(argv, stdin, options);
+  return await runBridge(argv, stdin, options);
 }

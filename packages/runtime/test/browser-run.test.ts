@@ -70,8 +70,8 @@ describe('runLocalAnswer', () => {
 });
 
 describe('prepare helpers', () => {
-  it('prepareLocalTurn mirrors the core gate pipeline', () => {
-    const turn = prepareLocalTurn({ config, query: 'what are widgets', locale: 'en', chunks: corpus });
+  it('prepareLocalTurn mirrors the core gate pipeline', async () => {
+    const turn = await prepareLocalTurn({ config, query: 'what are widgets', locale: 'en', chunks: corpus });
     expect(turn.kind).toBe('generate');
     expect(priorQueryFromHistory([{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }])).toBe('a');
   });

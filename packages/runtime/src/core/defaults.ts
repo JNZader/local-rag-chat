@@ -58,6 +58,14 @@ export const DEFAULT_RETRIEVER = {
   synonymWeight: 0.75,
   titleBonus: 0.5,
   preferSlug: 1.25,
+  fallback: {
+    typoTolerance: true,
+    prefixMatching: true,
+    typoWeight: 0.5,
+    prefixWeight: 0.6,
+    minPrefixLength: 4,
+    maxPrefixExpansions: 8,
+  },
 } as const;
 
 export const DEFAULT_GENERATION = {

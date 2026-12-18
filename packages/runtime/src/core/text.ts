@@ -145,3 +145,49 @@ export function tokenizerFromConfig(config: ChatConfig): Tokenizer {
     genericTitleTokens: retriever.genericTitleTokens,
   });
 }
+
+/**
+ * Optimal string alignment distance (Levenshtein plus adjacent transposition
+ * as a single edit), giving up as soon as every alignment exceeds `max`.
+ * Returns the distance, or `max + 1` when it is larger than `max`.
+ */
+export function boundedEditDistance(a: string, b: string, max: number): number {
+  if (a === b) return 0;
+  if (max <= 0) return 1;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const rows = a.length;
+  const cols = b.length;
+  let prev2: number[] = [];
+  let prev: number[] = Array.from({ length: cols + 1 }, (_, j) => j);
+  for (let i = 1; i <= rows; i += 1) {
+    const current: number[] = [i];
+    let rowMin = i;
+    for (let j = 1; j <= cols; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let value = Math.min(
+        (prev[j] ?? 0) + 1,
+        (current[j - 1] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + cost
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        value = Math.min(value, (prev2[j - 2] ?? 0) + 1);
+      }
+      current.push(value);
+      if (value < rowMin) rowMin = value;
+    }
+    if (rowMin > max) return max + 1;
+    prev2 = prev;
+    prev = current;
+  }
+  const distance = prev[cols] ?? max + 1;
+  return distance > max ? max + 1 : distance;
+}
+
+/**
+ * Edit budget for typo tolerance: none below 4 characters, 1 for 4-7
+ * characters, 2 from 8 characters.
+ */
+export function typoBudget(token: string): number {
+  if (token.length < 4) return 0;
+  return token.length <= 7 ? 1 : 2;
+}

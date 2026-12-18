@@ -127,7 +127,11 @@ describe('intent shortcuts', () => {
   it('stays silent when nothing matches its title filter', () => {
     const noMatch: ChatConfig = {
       ...config,
-      retriever: { shortcuts: [{ id: 's', triggers: ['founder'], kinds: ['about'], titleIncludes: ['nothing'] }] },
+      retriever: {
+        shortcuts: [{ id: 's', triggers: ['founder'], kinds: ['about'], titleIncludes: ['nothing'] }],
+        // 'founder' is a prefix of 'founded', so keep this shortcut check on exact matching only.
+        fallback: { typoTolerance: false, prefixMatching: false },
+      },
     };
     const result = createRetriever(noMatch).retrieve('founder', corpus, 'en');
     expect(result.chunks).toEqual([]);

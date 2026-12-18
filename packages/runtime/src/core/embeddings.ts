@@ -1,5 +1,5 @@
 import { DEFAULT_RETRIEVER } from './defaults.js';
-import { createBm25Retriever, type Retriever } from './retrieve.js';
+import { CorpusIndexCache, createBm25Retriever, type Bm25Retriever } from './retrieve.js';
 import { normalizeWord, type Tokenizer } from './text.js';
 import type {
   ChatConfig,
@@ -190,11 +190,12 @@ export function createHybridRetriever(
   config: ChatConfig,
   embeddings: StaticEmbeddingModel,
   options: HybridRetrieverOptions = {}
-): Retriever {
+): Bm25Retriever {
   const bm25 = createBm25Retriever(config);
   const cfg = { ...DEFAULT_HYBRID_RETRIEVER, ...(config.retriever?.hybrid ?? {}), ...options };
   const topK = config.retriever?.topK ?? DEFAULT_RETRIEVER.topK;
   const cachedVectors = options.chunkEmbeddings ?? null;
+  const vectorCache = new CorpusIndexCache<Map<string, Float32Array>>();
 
   function retrieve(
     query: string,
@@ -218,7 +219,9 @@ export function createHybridRetriever(
     }
 
     const queryVec = embedText(query, embeddings, bm25.tokenizer);
-    const chunkVectors = cachedVectors ?? buildChunkEmbeddings(scoped, embeddings, bm25.tokenizer);
+    const chunkVectors =
+      cachedVectors ??
+      vectorCache.get(chunks, locale, () => buildChunkEmbeddings(scoped, embeddings, bm25.tokenizer));
 
     const semanticScored: Array<{ chunk: QaChunk; score: number }> = [];
     if (queryVec) {

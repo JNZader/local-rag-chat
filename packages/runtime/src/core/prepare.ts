@@ -30,9 +30,10 @@ export interface PrepareTurnInput {
 /**
  * Gates in order: greeting sentinel, retrieval with the core-token floor, then
  * the grounded system prompt. No model call is needed when the result is
- * "canned".
+ * "canned". Async: resolves immediately for synchronous retrievers and waits
+ * for retrievers whose `retrieve` returns a Promise.
  */
-export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
+export async function prepareTurn(input: PrepareTurnInput): Promise<PreparedTurn> {
   const { config } = input;
   const retriever = resolveRetriever(config, input.retriever);
   const greetingTokenizer = retriever.tokenizer ?? tokenizerFromConfig(config);
@@ -44,7 +45,7 @@ export function prepareTurn(input: PrepareTurnInput): PreparedTurn {
   const locale = asLocale(config, input.locale);
   const parsed = input.path && input.parsePath ? input.parsePath(input.path).preferSlug : null;
   const preferSlug = safePreferSlug(parsed);
-  const { chunks } = retriever.retrieve(input.query, input.chunks, locale, {
+  const { chunks } = await retriever.retrieve(input.query, input.chunks, locale, {
     preferSlug,
     priorQuery: input.priorQuery ?? null,
   });

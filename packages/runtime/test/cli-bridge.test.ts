@@ -33,8 +33,8 @@ describe('render', () => {
 });
 
 describe('prepare', () => {
-  it('returns canned turns and grounded prompts', () => {
-    const out = prepareCommand(config, corpus, {
+  it('returns canned turns and grounded prompts', async () => {
+    const out = await prepareCommand(config, corpus, {
       items: [
         { id: 'greet', query: 'hello', locale: 'en' },
         { id: 'none', query: 'zzzzqqqq', locale: 'en' },
@@ -62,25 +62,25 @@ describe('prepare', () => {
 describe('runBridge', () => {
   const stdin = (value: unknown) => () => JSON.stringify(value);
 
-  it('prints usage with no command and with --help', () => {
-    expect(runBridge([], () => '')).toMatchObject({ exitCode: 1, stdout: '' });
-    expect(runBridge(['--help'], () => '').stdout).toContain('usage: local-rag-bridge');
+  it('prints usage with no command and with --help', async () => {
+    expect(await runBridge([], () => '')).toMatchObject({ exitCode: 1, stdout: '' });
+    expect((await runBridge(['--help'], () => '')).stdout).toContain('usage: local-rag-bridge');
   });
 
-  it('reports errors as JSON on stderr with exit code 1', () => {
+  it('reports errors as JSON on stderr with exit code 1', async () => {
     for (const argv of [['bogus'], ['render'], ['render', '--config'], ['prepare', '--config', CONFIG_PATH], ['render', '--config', '/nope.json']]) {
-      const result = runBridge(argv, stdin({ items: [] }));
+      const result = await runBridge(argv, stdin({ items: [] }));
       expect(result.exitCode).toBe(1);
       expect(JSON.parse(result.stderr).error).toEqual(expect.any(String));
     }
-    expect(JSON.parse(runBridge(['render', '--config', CONFIG_PATH], () => 'not json').stderr).error).toMatch(/stdin/);
+    expect(JSON.parse((await runBridge(['render', '--config', CONFIG_PATH], () => 'not json')).stderr).error).toMatch(/stdin/);
   });
 
-  it('runs render and prepare end to end in process', () => {
-    const rendered = runBridge(['render', '--config', CONFIG_PATH], stdin({ items: [{ id: 'a', locale: 'en', query: 'q', chunks: [] }] }));
+  it('runs render and prepare end to end in process', async () => {
+    const rendered = await runBridge(['render', '--config', CONFIG_PATH], stdin({ items: [{ id: 'a', locale: 'en', query: 'q', chunks: [] }] }));
     expect(rendered.exitCode).toBe(0);
     expect(JSON.parse(rendered.stdout).items[0].id).toBe('a');
-    const prepared = runBridge(['prepare', '--config', CONFIG_PATH, '--corpus', CORPUS_PATH], stdin({ items: [{ id: 'g', query: 'hi', locale: 'en' }] }));
+    const prepared = await runBridge(['prepare', '--config', CONFIG_PATH, '--corpus', CORPUS_PATH], stdin({ items: [{ id: 'g', query: 'hi', locale: 'en' }] }));
     expect(JSON.parse(prepared.stdout).items[0].kind).toBe('canned');
   });
 });
@@ -102,11 +102,11 @@ describe('compiled local-rag-bridge', () => {
     expect(statSync(BIN).mode & 0o111).not.toBe(0);
   });
 
-  it('matches the in-process result over stdin/stdout', () => {
+  it('matches the in-process result over stdin/stdout', async () => {
     const request = { items: [{ id: 'ask', query: 'what are widgets', locale: 'en', path: '/products/widgets' }, { id: 'hi', query: 'hello', locale: 'en' }] };
     const child = run(['prepare', '--config', CONFIG_PATH, '--corpus', CORPUS_PATH], JSON.stringify(request));
     expect(child.status).toBe(0);
-    expect(JSON.parse(child.stdout)).toEqual(JSON.parse(JSON.stringify(prepareCommand(config, corpus, request))));
+    expect(JSON.parse(child.stdout)).toEqual(JSON.parse(JSON.stringify(await prepareCommand(config, corpus, request))));
   });
 
   it('runs the executable file directly and fails with JSON on bad input', () => {

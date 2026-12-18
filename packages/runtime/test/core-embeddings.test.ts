@@ -79,9 +79,9 @@ describe('HybridRetriever (BM25 + static embeddings)', () => {
     expect(res.scored?.[0]?.score).toBeGreaterThan(0);
   });
 
-  it('abstains before LLM when neither BM25 nor cosine meets minCosineScore', () => {
+  it('abstains before LLM when neither BM25 nor cosine meets minCosineScore', async () => {
     const hybrid = createHybridRetriever(config, toyModel, { minCosineScore: 0.6 });
-    const turn = prepareTurn({
+    const turn = await prepareTurn({
       config,
       query: 'weather forecast tomorrow',
       locale: 'en',
@@ -114,7 +114,7 @@ describe('HybridRetriever (BM25 + static embeddings)', () => {
     expect(strict.retrieve('contraption', corpus, 'en').chunks).toEqual([]);
   });
 
-  it('round-trips through local-rag-bridge prepare --embeddings with exact parity', () => {
+  it('round-trips through local-rag-bridge prepare --embeddings with exact parity', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'rag-emb-'));
     try {
       const embPath = join(dir, 'static-embeddings.json');
@@ -138,7 +138,7 @@ describe('HybridRetriever (BM25 + static embeddings)', () => {
         ],
       };
 
-      const inProc = runBridge(
+      const inProc = await runBridge(
         ['prepare', '--config', CONFIG_PATH, '--corpus', CORPUS_PATH, '--embeddings', embPath],
         () => JSON.stringify(payload)
       );

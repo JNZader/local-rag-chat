@@ -39,7 +39,7 @@ export async function runLocalAnswer(input: RunLocalAnswerInput): Promise<LocalR
   const { config } = input;
   const locale = asLocale(config, input.locale);
   const chunks = await input.loadChunks(locale);
-  const prepared = prepareTurn({
+  const prepared = await prepareTurn({
     config,
     query: input.query,
     priorQuery: input.priorQuery,

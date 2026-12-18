@@ -73,6 +73,18 @@ export function parseChatConfig(value: unknown): ChatConfig {
         stringArray(list, `retriever.synonyms.${key}`);
       }
     }
+    if (retriever.fallback !== undefined) {
+      const fallback = retriever.fallback;
+      if (!isRecord(fallback)) throw new ConfigError('retriever.fallback must be an object');
+      for (const key of ['typoTolerance', 'prefixMatching']) {
+        if (fallback[key] !== undefined && typeof fallback[key] !== 'boolean') {
+          throw new ConfigError(`retriever.fallback.${key} must be a boolean`);
+        }
+      }
+      for (const key of ['typoWeight', 'prefixWeight', 'minPrefixLength', 'maxPrefixExpansions']) {
+        optionalNumber(fallback, key, 'retriever.fallback');
+      }
+    }
     if (retriever.shortcuts !== undefined) {
       if (!Array.isArray(retriever.shortcuts)) throw new ConfigError('retriever.shortcuts must be an array');
       retriever.shortcuts.forEach((shortcut: unknown, index: number) => {

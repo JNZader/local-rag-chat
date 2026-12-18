@@ -26,7 +26,7 @@ npm test            # vitest run
 import { createRetriever, prepareTurn, parseChatConfig } from '@local-rag-chat/runtime/core';
 
 const config = parseChatConfig(JSON.parse(await readFile('rag-chat.config.json', 'utf8')));
-const turn = prepareTurn({ config, query, locale: 'en', chunks, path: '/products/widgets', parsePath });
+const turn = await prepareTurn({ config, query, locale: 'en', chunks, path: '/products/widgets', parsePath });
 if (turn.kind === 'canned') {
   // greeting or no evidence: turn.text is the configured sentinel, no model call
 } else {
@@ -69,7 +69,9 @@ const local = useLocalQa({ chat: config, model: { id, revision }, loadChunks, pa
 
 ## Pluggable retrieval, hybrid embeddings, citations & auto quantization
 
-- **Pluggable `Retriever`:** pass a custom `Retriever` to `prepareTurn`, `runLocalAnswer`, `useLocalQa`, `prepareCommand`, or `local-rag-bridge prepare --retriever <module.mjs>`. Built-in BM25 is available via `createBm25Retriever` / `createRetriever`.
+- **Pluggable `Retriever`:** pass a custom `Retriever` to `prepareTurn`, `runLocalAnswer`, `useLocalQa`, `prepareCommand`, or `local-rag-bridge prepare --retriever <module.mjs>`. Built-in BM25 is available via `createBm25Retriever` / `createRetriever`. `retrieve` may return a `RetrievalResult` or a `Promise<RetrievalResult>`; `prepareTurn`, `prepareLocalTurn`, `prepareCommand` and `runBridge` are async and await it.
+- **Prefix and typo fallback:** when exact BM25 matching (and shortcuts) return no chunk, the built-in retriever retries once with prefix expansion (tokens of at least 4 characters) and bounded typo correction (optimal string alignment distance: 1 edit for 4-7 character tokens, 2 edits from 8 characters, none below 4). Corrected tokens score at a reduced weight (`prefixWeight` 0.6, `typoWeight` 0.5), and a fallback result is kept only when every informative query token resolves to corpus vocabulary and the chunk contains all of them, so queries mixing a typo or prefix with junk tokens still abstain. Configure or disable it with `retriever.fallback` (`typoTolerance`, `prefixMatching`, `typoWeight`, `prefixWeight`, `minPrefixLength`, `maxPrefixExpansions`). Results produced this way carry `fallback: 'prefix' | 'typo' | 'mixed'`.
+- **Corpus index cache:** the BM25 retriever caches the tokenized index per corpus array and locale (`WeakMap`), and the hybrid retriever caches static chunk embeddings the same way, so repeated questions do not re-tokenize the corpus. Treat chunk objects as immutable once searched; pass a new array to rebuild.
 - **Hybrid BM25 + static embeddings:** `createHybridRetriever(config, parseStaticEmbeddings(json), options)` combines BM25 with static token-vector cosine similarity (RRF or weighted fusion) and `minCosineScore` / `minHybridScore` abstention thresholds. Pass `--embeddings <path>` to `local-rag-bridge prepare` for trainer parity.
 - **Passage citations:** enable `prompt.citationStyle: 'passage' | 'both'` to attach `passageId` to `SOURCES`, filter out-of-range `[N]` citations with `filterUngroundedCitations`, and check abstention with `isStructuredAbstention`.
 - **Auto quantization:** `selectQuantization` and `probeLocalBackend` choose `q4f16` on desktop WebGPU (`shader-f16`) and `q4` on WASM, mobile, or low-memory devices when `dtype: 'auto'` is set, with explicit overrides still supported.
