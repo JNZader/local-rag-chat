@@ -1,5 +1,11 @@
 import { DEFAULT_RETRIEVER } from './defaults.js';
-import { CorpusIndexCache, createBm25Retriever, type Bm25Retriever } from './retrieve.js';
+import {
+  CorpusIndexCache,
+  createBm25Retriever,
+  isShortFollowUp,
+  selectWithSlugCap,
+  type Bm25Retriever,
+} from './retrieve.js';
 import { normalizeWord, type Tokenizer } from './text.js';
 import type {
   ChatConfig,
@@ -34,6 +40,7 @@ export const DEFAULT_HYBRID_RETRIEVER = {
   rrfK: 60,
   minCosineScore: 0.25,
   minHybridScore: 0,
+  semanticLexicalFloor: 0,
 };
 
 /** Returns a unit-length Float32Array copy, or a zero vector if the norm is 0. */
@@ -182,9 +189,11 @@ export function buildChunkEmbeddings(
  * Hybrid BM25 + static-embedding cosine retriever.
  *
  * - Keeps lexical BM25 precision and intent shortcuts.
+ * - Incorporates priorQuery into the query embedding for short follow-ups.
  * - Uses lightweight static token embeddings to rescue synonym/paraphrase queries.
- * - Enforces `minCosineScore` (and optional `minHybridScore`) so out-of-domain
- *   queries abstain before invoking the LLM.
+ * - Guards semantic-only candidates with `minSemanticOnlyCosine` and optional
+ *   `semanticLexicalFloor` to prevent cross-locale false positives.
+ * - Respects `maxPerSlug` diversity capping.
  */
 export function createHybridRetriever(
   config: ChatConfig,
@@ -194,8 +203,10 @@ export function createHybridRetriever(
   const bm25 = createBm25Retriever(config);
   const cfg = { ...DEFAULT_HYBRID_RETRIEVER, ...(config.retriever?.hybrid ?? {}), ...options };
   const topK = config.retriever?.topK ?? DEFAULT_RETRIEVER.topK;
+  const maxPerSlug = config.retriever?.maxPerSlug ?? DEFAULT_RETRIEVER.maxPerSlug;
   const cachedVectors = options.chunkEmbeddings ?? null;
   const vectorCache = new CorpusIndexCache<Map<string, Float32Array>>();
+  const tokenSetCache = new CorpusIndexCache<Map<string, Set<string>>>();
 
   function retrieve(
     query: string,
@@ -204,24 +215,45 @@ export function createHybridRetriever(
     retrievalOptions?: RetrievalOptions
   ): RetrievalResult {
     const limit = retrievalOptions?.topK ?? topK;
+    const slugCap = retrievalOptions?.maxPerSlug ?? maxPerSlug;
     const scoped = chunks.filter((chunk) => chunk.locale === locale);
     const coreTokens = [...new Set(bm25.tokenizer.tokenize(query))];
-    if (scoped.length === 0 || (coreTokens.length === 0 && query.trim().length === 0)) {
+    const followUp = isShortFollowUp(query, coreTokens, retrievalOptions?.priorQuery);
+    if (scoped.length === 0 || (coreTokens.length === 0 && !followUp && query.trim().length === 0)) {
       return { chunks: [], scored: [], coreTokens, shortcut: null };
     }
 
     const lexical = bm25.retrieve(query, chunks, locale, {
       ...retrievalOptions,
       topK: scoped.length,
+      maxPerSlug: 0,
     });
     if (lexical.shortcut !== null) {
       return lexical;
     }
 
-    const queryVec = embedText(query, embeddings, bm25.tokenizer);
+    const semanticQuery =
+      followUp && retrievalOptions?.priorQuery
+        ? `${retrievalOptions.priorQuery} ${query}`
+        : query;
+    const queryVec = embedText(semanticQuery, embeddings, bm25.tokenizer);
     const chunkVectors =
       cachedVectors ??
       vectorCache.get(chunks, locale, () => buildChunkEmbeddings(scoped, embeddings, bm25.tokenizer));
+
+    const lexicalScored = lexical.scored ?? lexical.chunks.map((chunk, i) => ({
+      chunk,
+      score: Math.max(0.001, lexical.chunks.length - i),
+    }));
+    const lexicalIds = new Set(lexicalScored.map((entry) => entry.chunk.id));
+    const semanticOnlyFloor = Math.max(cfg.minCosineScore, cfg.minSemanticOnlyCosine ?? cfg.minCosineScore);
+    const lexicalFloor = cfg.semanticLexicalFloor ?? 0;
+
+    let chunkTokensById: Map<string, Set<string>> | null = null;
+    const qualifyingTokens =
+      followUp && retrievalOptions?.priorQuery
+        ? [...new Set([...coreTokens, ...bm25.tokenizer.tokenize(retrievalOptions.priorQuery)])]
+        : coreTokens;
 
     const semanticScored: Array<{ chunk: QaChunk; score: number }> = [];
     if (queryVec) {
@@ -229,24 +261,43 @@ export function createHybridRetriever(
         const vec = chunkVectors.get(chunk.id);
         if (!vec) continue;
         const sim = cosineSimilarity(queryVec, vec);
-        if (sim >= cfg.minCosineScore) {
-          semanticScored.push({ chunk, score: sim });
+        const hasLexical = lexicalIds.has(chunk.id);
+        const requiredCosine = hasLexical ? cfg.minCosineScore : semanticOnlyFloor;
+        if (sim < requiredCosine) continue;
+        if (!hasLexical && lexicalFloor > 0 && qualifyingTokens.length > 0) {
+          if (!chunkTokensById) {
+            chunkTokensById = tokenSetCache.get(chunks, locale, () => {
+              const map = new Map<string, Set<string>>();
+              for (const item of scoped) {
+                const text = `${item.title} ${item.heading ?? ''} ${item.text}`;
+                map.set(item.id, new Set(bm25.tokenizer.tokenize(text)));
+              }
+              return map;
+            });
+          }
+          const docTokens = chunkTokensById.get(chunk.id);
+          let hits = 0;
+          if (docTokens) {
+            for (const token of qualifyingTokens) {
+              if (docTokens.has(token)) hits += 1;
+            }
+          }
+          if (hits / qualifyingTokens.length < lexicalFloor) continue;
         }
+        semanticScored.push({ chunk, score: sim });
       }
       semanticScored.sort((left, right) => right.score - left.score);
     }
-
-    const lexicalScored = lexical.scored ?? lexical.chunks.map((chunk, i) => ({
-      chunk,
-      score: Math.max(0.001, lexical.chunks.length - i),
-    }));
 
     // Abstention gate: neither lexical qualification nor semantic threshold passed.
     if (lexicalScored.length === 0 && semanticScored.length === 0) {
       return { chunks: [], scored: [], coreTokens, shortcut: null };
     }
 
-    const byId = new Map<string, { chunk: QaChunk; bm25Score: number; bm25Rank: number | null; semScore: number; semRank: number | null }>();
+    const byId = new Map<
+      string,
+      { chunk: QaChunk; bm25Score: number; bm25Rank: number | null; semScore: number; semRank: number | null }
+    >();
     lexicalScored.forEach((entry, index) => {
       byId.set(entry.chunk.id, {
         chunk: entry.chunk,
@@ -290,12 +341,13 @@ export function createHybridRetriever(
     }
 
     fused.sort((left, right) => right.score - left.score);
-    const top = fused.slice(0, limit);
+    const top = selectWithSlugCap(fused, limit, slugCap);
     return {
       chunks: top.map((entry) => entry.chunk),
       scored: top,
       coreTokens,
       shortcut: null,
+      ...(lexical.fallback ? { fallback: lexical.fallback } : {}),
     };
   }
 

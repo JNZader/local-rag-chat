@@ -56,8 +56,11 @@ export const DEFAULT_RETRIEVER = {
   minTokenLength: 2,
   priorQueryWeight: 0.7,
   synonymWeight: 0.75,
+  maxPerSlug: 2,
   titleBonus: 0.5,
   preferSlug: 1.25,
+  phraseBoost: 0.35,
+  titleCooccurrenceBoost: 0.25,
   fallback: {
     typoTolerance: true,
     prefixMatching: true,

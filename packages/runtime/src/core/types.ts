@@ -43,6 +43,10 @@ export interface RetrieverBoosters {
   titleBonus?: number;
   /** Ranking multiplier for chunks whose slug equals the page the user is viewing. */
   preferSlug?: number;
+  /** Multiplicative boost when consecutive query tokens appear adjacent or nearby. Default 0.35. */
+  phraseBoost?: number;
+  /** Multiplicative boost when 2+ query tokens co-occur in the chunk title/heading. Default 0.25. */
+  titleCooccurrenceBoost?: number;
   /** Ranking multiplier per chunk kind. */
   kinds?: Record<string, number>;
   /** Ranking multiplier per chunk slug. */
@@ -80,6 +84,8 @@ export interface RetrieverConfig {
   priorQueryWeight?: number;
   /** Weight of synonym expansions relative to the token they expand. */
   synonymWeight?: number;
+  /** Maximum chunks from the same slug before backfilling remaining slots. 0 disables the cap. Default 2. */
+  maxPerSlug?: number;
   /** Extra stopwords, merged with the built-in lists unless `replaceDefaultStopwords`. */
   stopwords?: string[] | Record<string, string[]>;
   replaceDefaultStopwords?: boolean;
@@ -109,6 +115,10 @@ export interface HybridRetrieverConfig {
   minCosineScore?: number;
   /** Minimum fused score required to return a chunk. Default 0. */
   minHybridScore?: number;
+  /** Stricter cosine floor for semantic-only candidates without BM25 qualification. Defaults to minCosineScore. */
+  minSemanticOnlyCosine?: number;
+  /** Optional minimum fraction of query core tokens required for semantic-only candidates. Default 0. */
+  semanticLexicalFloor?: number;
   /** Optional path to a static-embeddings JSON file (used by local-rag-bridge). */
   embeddingsPath?: string;
 }
@@ -228,6 +238,8 @@ export type RetrievalOptions = {
   priorQuery?: string | null;
   /** Optional per-query override for the number of returned chunks. */
   topK?: number;
+  /** Optional per-query override for the per-slug diversity cap (0 disables). */
+  maxPerSlug?: number;
 };
 
 export interface ScoredChunk {

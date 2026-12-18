@@ -5,8 +5,14 @@ import { parseChatConfig, asLocale } from '../core/config.js';
 import { createPathParser } from '../core/path.js';
 import { prepareTurn } from '../core/prepare.js';
 import { buildQuestion, buildSystemPrompt, safePreferSlug } from '../core/prompt.js';
-import { createHybridRetriever, parseStaticEmbeddings } from '../core/embeddings.js';
+import {
+  buildChunkEmbeddings,
+  createHybridRetriever,
+  parseStaticEmbeddings,
+  type StaticEmbeddingModel,
+} from '../core/embeddings.js';
 import { resolveRetriever, type Retriever } from '../core/retrieve.js';
+import { tokenizerFromConfig } from '../core/text.js';
 import type { ChatConfig, PathParser, QaChunk } from '../core/types.js';
 
 export class BridgeError extends Error {
@@ -28,6 +34,86 @@ export type PrepareItemOutput =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const FALLBACK_KEYS = new Set([
+  'typoTolerance',
+  'prefixMatching',
+  'typoWeight',
+  'prefixWeight',
+  'minPrefixLength',
+  'maxPrefixExpansions',
+]);
+
+const HYBRID_KEYS = new Set([
+  'enabled',
+  'fusion',
+  'bm25Weight',
+  'semanticWeight',
+  'rrfK',
+  'minCosineScore',
+  'minHybridScore',
+  'minSemanticOnlyCosine',
+  'semanticLexicalFloor',
+]);
+
+const BOOSTER_KEYS = new Set([
+  'titleBonus',
+  'preferSlug',
+  'phraseBoost',
+  'titleCooccurrenceBoost',
+]);
+
+/**
+ * Merges flat or nested retriever overrides into `config` and validates the
+ * resulting ChatConfig. Supports shorthand keys like `typoWeight`,
+ * `prefixWeight`, `minCosineScore`, `minHybridScore`, `coreTokenFloor`, etc.
+ */
+export function applyRetrieverOverrides(config: ChatConfig, overrides: unknown): ChatConfig {
+  if (overrides === undefined || overrides === null) return config;
+  if (!isRecord(overrides)) throw new BridgeError('retrieverOverrides must be an object');
+  const base = config.retriever ?? {};
+  const nextRetriever: Record<string, unknown> = { ...base };
+  const nextFallback: Record<string, unknown> = { ...(base.fallback ?? {}) };
+  const nextHybrid: Record<string, unknown> = { ...(base.hybrid ?? {}) };
+  const nextBoosters: Record<string, unknown> = { ...(base.boosters ?? {}) };
+  let touchedFallback = false;
+  let touchedHybrid = false;
+  let touchedBoosters = false;
+
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) continue;
+    if (key === 'fallback') {
+      if (!isRecord(value)) throw new BridgeError('retrieverOverrides.fallback must be an object');
+      Object.assign(nextFallback, value);
+      touchedFallback = true;
+    } else if (key === 'hybrid') {
+      if (!isRecord(value)) throw new BridgeError('retrieverOverrides.hybrid must be an object');
+      Object.assign(nextHybrid, value);
+      touchedHybrid = true;
+    } else if (key === 'boosters') {
+      if (!isRecord(value)) throw new BridgeError('retrieverOverrides.boosters must be an object');
+      Object.assign(nextBoosters, value);
+      touchedBoosters = true;
+    } else if (FALLBACK_KEYS.has(key)) {
+      nextFallback[key] = value;
+      touchedFallback = true;
+    } else if (HYBRID_KEYS.has(key)) {
+      nextHybrid[key] = value;
+      touchedHybrid = true;
+    } else if (BOOSTER_KEYS.has(key)) {
+      nextBoosters[key] = value;
+      touchedBoosters = true;
+    } else {
+      nextRetriever[key] = value;
+    }
+  }
+
+  if (touchedFallback) nextRetriever.fallback = nextFallback;
+  if (touchedHybrid) nextRetriever.hybrid = nextHybrid;
+  if (touchedBoosters) nextRetriever.boosters = nextBoosters;
+
+  return parseChatConfig({ ...config, retriever: nextRetriever });
 }
 
 function items(payload: unknown, command: string): Record<string, unknown>[] {
@@ -99,13 +185,17 @@ export async function prepareCommand(
   payload: unknown,
   options: PrepareCommandOptions = {}
 ): Promise<{ items: PrepareItemOutput[] }> {
-  const retriever = resolveRetriever(config, options.retriever);
-  const parsePath = pathParserFor(config);
+  const effectiveConfig =
+    isRecord(payload) && payload.retrieverOverrides !== undefined
+      ? applyRetrieverOverrides(config, payload.retrieverOverrides)
+      : config;
+  const retriever = resolveRetriever(effectiveConfig, options.retriever);
+  const parsePath = pathParserFor(effectiveConfig);
   const output: PrepareItemOutput[] = [];
   for (const item of items(payload, 'prepare')) {
-    const locale = asLocale(config, typeof item.locale === 'string' ? item.locale : null);
+    const locale = asLocale(effectiveConfig, typeof item.locale === 'string' ? item.locale : null);
     const turn = await prepareTurn({
-      config,
+      config: effectiveConfig,
       query: item.query as string,
       priorQuery: typeof item.priorQuery === 'string' ? item.priorQuery : null,
       locale,
@@ -135,8 +225,10 @@ Reads a JSON request on stdin and writes a JSON response on stdout.
 
   render    stdin  {"items":[{"id","locale","preferSlug","query","chunks":[...]}]}
             stdout {"items":[{"id","system","question"}]}
-  prepare   stdin  {"items":[{"id","query","locale","path","priorQuery"}]}
+  prepare   stdin  {"items":[{"id","query","locale","path","priorQuery"}],"retrieverOverrides":{...}}
+                   or {"runs":[{"id","retrieverOverrides":{...},"items":[...]}]}
             stdout {"items":[{"id","kind":"canned"|"generate",...}]}
+                   or {"runs":[{"id","items":[...]}]}
             needs --corpus (a {"chunks":[...]} file or a bare array)
 
 Errors go to stderr as {"error": "..."} with exit code 1.
@@ -167,6 +259,7 @@ export interface BridgeResult {
 
 export interface BridgeRunOptions {
   retriever?: Retriever;
+  retrieverFactory?: (config: ChatConfig) => Promise<Retriever>;
 }
 
 function isRetrieverLike(value: unknown): value is Retriever {
@@ -195,6 +288,20 @@ export async function loadCustomRetriever(modulePath: string, config: ChatConfig
     );
   }
   return candidate;
+}
+
+function loadEmbeddingsModel(
+  rest: readonly string[],
+  configPath: string,
+  config: ChatConfig
+): StaticEmbeddingModel | null {
+  const embeddingsFlag = flag(rest, '--embeddings');
+  const configEmbeddings =
+    config.retriever?.hybrid?.enabled !== false ? config.retriever?.hybrid?.embeddingsPath : undefined;
+  const embeddingsPath =
+    embeddingsFlag ?? (configEmbeddings ? resolve(dirname(configPath), configEmbeddings) : undefined);
+  if (!embeddingsPath) return null;
+  return parseStaticEmbeddings(readJsonFile(embeddingsPath, 'embeddings'));
 }
 
 /**
@@ -230,21 +337,55 @@ export async function runBridge(
     const corpusPath = flag(rest, '--corpus');
     if (!corpusPath) throw new BridgeError('prepare needs --corpus');
     const corpus = readCorpus(readJsonFile(corpusPath, 'corpus'));
-    let retriever = options.retriever;
-    if (!retriever) {
-      const embeddingsFlag = flag(rest, '--embeddings');
-      const configEmbeddings =
-        config.retriever?.hybrid?.enabled !== false ? config.retriever?.hybrid?.embeddingsPath : undefined;
-      const embeddingsPath =
-        embeddingsFlag ?? (configEmbeddings ? resolve(dirname(configPath), configEmbeddings) : undefined);
-      if (embeddingsPath) {
-        const model = parseStaticEmbeddings(readJsonFile(embeddingsPath, 'embeddings'));
-        retriever = createHybridRetriever(config, model);
+
+    const embeddingsModel =
+      !options.retriever && !options.retrieverFactory
+        ? loadEmbeddingsModel(rest, configPath, config)
+        : null;
+    const precomputedEmbeddings = embeddingsModel
+      ? buildChunkEmbeddings(corpus, embeddingsModel, tokenizerFromConfig(config))
+      : undefined;
+
+    const buildRetriever = async (effectiveConfig: ChatConfig): Promise<Retriever | undefined> => {
+      if (options.retrieverFactory) return await options.retrieverFactory(effectiveConfig);
+      if (options.retriever) return options.retriever;
+      if (embeddingsModel) {
+        return createHybridRetriever(effectiveConfig, embeddingsModel, {
+          chunkEmbeddings: precomputedEmbeddings,
+        });
       }
+      return undefined;
+    };
+
+    if (isRecord(payload) && Array.isArray(payload.runs)) {
+      const runsOutput: Array<{ id: string; items: PrepareItemOutput[] }> = [];
+      for (let i = 0; i < payload.runs.length; i += 1) {
+        const run = payload.runs[i];
+        if (!isRecord(run) || typeof run.id !== 'string') {
+          throw new BridgeError(`prepare run ${i} needs string "id"`);
+        }
+        const effectiveConfig = applyRetrieverOverrides(config, run.retrieverOverrides);
+        const retriever = await buildRetriever(effectiveConfig);
+        const runItems = run.items ?? payload.items;
+        const result = await prepareCommand(
+          effectiveConfig,
+          corpus,
+          { items: runItems },
+          { retriever }
+        );
+        runsOutput.push({ id: run.id, items: result.items });
+      }
+      return { exitCode: 0, stdout: `${JSON.stringify({ runs: runsOutput })}\n`, stderr: '' };
     }
+
+    const effectiveConfig =
+      isRecord(payload) && payload.retrieverOverrides !== undefined
+        ? applyRetrieverOverrides(config, payload.retrieverOverrides)
+        : config;
+    const retriever = await buildRetriever(effectiveConfig);
     return {
       exitCode: 0,
-      stdout: `${JSON.stringify(await prepareCommand(config, corpus, payload, { retriever }))}\n`,
+      stdout: `${JSON.stringify(await prepareCommand(effectiveConfig, corpus, payload, { retriever }))}\n`,
       stderr: '',
     };
   } catch (error) {
@@ -260,15 +401,13 @@ export async function runBridgeAsync(
   options: BridgeRunOptions = {}
 ): Promise<BridgeResult> {
   const [command, ...rest] = argv;
-  if (command === 'prepare' && !options.retriever) {
+  if (command === 'prepare' && !options.retriever && !options.retrieverFactory) {
     try {
       const retrieverPath = flag(rest, '--retriever');
       if (retrieverPath) {
-        const configPath = flag(rest, '--config');
-        if (!configPath) throw new BridgeError('missing --config');
-        const config = parseChatConfig(readJsonFile(configPath, 'config'));
-        const retriever = await loadCustomRetriever(retrieverPath, config);
-        return await runBridge(argv, stdin, { retriever });
+        return await runBridge(argv, stdin, {
+          retrieverFactory: (cfg) => loadCustomRetriever(retrieverPath, cfg),
+        });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

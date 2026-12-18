@@ -60,7 +60,16 @@ export function parseChatConfig(value: unknown): ChatConfig {
   const retriever = value.retriever;
   if (retriever !== undefined) {
     if (!isRecord(retriever)) throw new ConfigError('retriever must be an object');
-    for (const key of ['topK', 'coreTokenFloor', 'k1', 'b', 'minTokenLength', 'priorQueryWeight', 'synonymWeight']) {
+    for (const key of [
+      'topK',
+      'coreTokenFloor',
+      'k1',
+      'b',
+      'minTokenLength',
+      'priorQueryWeight',
+      'synonymWeight',
+      'maxPerSlug',
+    ]) {
       optionalNumber(retriever, key, 'retriever');
     }
     const floor = retriever.coreTokenFloor;
@@ -71,6 +80,31 @@ export function parseChatConfig(value: unknown): ChatConfig {
       if (!isRecord(retriever.synonyms)) throw new ConfigError('retriever.synonyms must be an object');
       for (const [key, list] of Object.entries(retriever.synonyms)) {
         stringArray(list, `retriever.synonyms.${key}`);
+      }
+    }
+    if (retriever.boosters !== undefined) {
+      const boosters = retriever.boosters;
+      if (!isRecord(boosters)) throw new ConfigError('retriever.boosters must be an object');
+      for (const key of ['titleBonus', 'preferSlug', 'phraseBoost', 'titleCooccurrenceBoost']) {
+        optionalNumber(boosters, key, 'retriever.boosters');
+      }
+    }
+    if (retriever.hybrid !== undefined) {
+      const hybrid = retriever.hybrid;
+      if (!isRecord(hybrid)) throw new ConfigError('retriever.hybrid must be an object');
+      for (const key of [
+        'bm25Weight',
+        'semanticWeight',
+        'rrfK',
+        'minCosineScore',
+        'minHybridScore',
+        'minSemanticOnlyCosine',
+        'semanticLexicalFloor',
+      ]) {
+        optionalNumber(hybrid, key, 'retriever.hybrid');
+      }
+      if (typeof hybrid.semanticLexicalFloor === 'number' && hybrid.semanticLexicalFloor > 1) {
+        throw new ConfigError('retriever.hybrid.semanticLexicalFloor must be <= 1');
       }
     }
     if (retriever.fallback !== undefined) {

@@ -42,6 +42,89 @@ export interface Bm25Retriever extends Retriever {
   ): RetrievalResult;
 }
 
+const FOLLOW_UP_MARKERS = new Set([
+  'eso', 'esto', 'ese', 'esa', 'esos', 'esas', 'ellos', 'ellas', 'aquello', 'mismo', 'misma',
+  'it', 'its', 'that', 'this', 'they', 'them', 'those', 'these',
+]);
+const FOLLOW_UP_STARTERS = new Set(['y', 'and', 'pero', 'but']);
+const FOLLOW_UP_INTERROGATIVES = new Set([
+  'como', 'donde', 'cuando', 'cual', 'cuales', 'cuanto', 'cuanta', 'quien',
+  'how', 'what', 'where', 'when', 'why', 'which', 'who',
+]);
+const FOLLOW_UP_PREFIXES = [
+  'what about ', 'how about ', 'tell me more', 'and what ', 'and how ',
+  'que hay de ', 'y sobre ', 'contame mas', 'cuentame mas',
+];
+
+function rawNormalizedWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/**
+ * Detects whether `query` is a short multi-turn follow-up to `priorQuery`
+ * (0 content tokens, a 1-token interrogative follow-up, or a short question
+ * containing an anaphora/continuation marker in EN/ES). Standalone topic
+ * shifts and bare unrelated single-word queries return false.
+ */
+export function isShortFollowUp(
+  query: string,
+  coreTokens: readonly string[],
+  priorQuery?: string | null
+): boolean {
+  if (!priorQuery || !priorQuery.trim()) return false;
+  const raw = rawNormalizedWords(query);
+  if (raw.length === 0) return false;
+  if (coreTokens.length === 0) return true;
+  if (coreTokens.length <= 3) {
+    if (FOLLOW_UP_STARTERS.has(raw[0] ?? '')) return true;
+    if (raw.some((word) => FOLLOW_UP_MARKERS.has(word))) return true;
+    const joined = raw.join(' ');
+    if (FOLLOW_UP_PREFIXES.some((prefix) => joined.startsWith(prefix))) return true;
+    if (coreTokens.length === 1 && raw.length >= 2 && raw.some((word) => FOLLOW_UP_INTERROGATIVES.has(word))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Selects up to `limit` scored chunks while capping each slug to `maxPerSlug`
+ * during the first pass. If fewer than `limit` chunks were picked (e.g. a
+ * single-slug page), remaining slots are backfilled from deferred chunks.
+ * Pass `maxPerSlug <= 0` to disable the cap.
+ */
+export function selectWithSlugCap(
+  scored: readonly ScoredChunk[],
+  limit: number,
+  maxPerSlug: number
+): ScoredChunk[] {
+  if (limit <= 0) return [];
+  if (maxPerSlug <= 0) return scored.slice(0, limit);
+  const counts = new Map<string, number>();
+  const selected: ScoredChunk[] = [];
+  const deferred: ScoredChunk[] = [];
+  for (const entry of scored) {
+    const slug = entry.chunk.slug;
+    const count = counts.get(slug) ?? 0;
+    if (selected.length < limit && count < maxPerSlug) {
+      counts.set(slug, count + 1);
+      selected.push(entry);
+    } else {
+      deferred.push(entry);
+    }
+  }
+  for (const entry of deferred) {
+    if (selected.length >= limit) break;
+    selected.push(entry);
+  }
+  return selected;
+}
+
 function titleText(chunk: QaChunk): string {
   return `${chunk.title} ${chunk.heading ?? ''}`;
 }
@@ -53,6 +136,7 @@ function haystack(chunk: QaChunk): string {
 interface IndexedDocument {
   chunk: QaChunk;
   terms: Map<string, number>;
+  positions: Map<string, number[]>;
   titleTerms: Set<string>;
   length: number;
 }
@@ -75,11 +159,18 @@ function buildLocaleIndex(
   const documents = scoped.map((chunk) => {
     const tokens = tokenizer.tokenize(haystack(chunk));
     const terms = new Map<string, number>();
-    for (const token of tokens) terms.set(token, (terms.get(token) ?? 0) + 1);
+    const positions = new Map<string, number[]>();
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i]!;
+      terms.set(token, (terms.get(token) ?? 0) + 1);
+      const list = positions.get(token);
+      if (list) list.push(i);
+      else positions.set(token, [i]);
+    }
     const titleTerms = new Set(
       tokenizer.tokenize(titleText(chunk)).filter((token) => !tokenizer.genericTitleTokens.has(token))
     );
-    return { chunk, terms, titleTerms, length: tokens.length };
+    return { chunk, terms, positions, titleTerms, length: tokens.length };
   });
   const averageLength =
     documents.reduce((total, entry) => total + entry.length, 0) / documents.length || 1;
@@ -125,23 +216,38 @@ interface TokenMatch {
   factor: number;
 }
 
+function pairProximityWeight(
+  posA: readonly number[] | undefined,
+  posB: readonly number[] | undefined
+): number {
+  if (!posA || !posB || posA.length === 0 || posB.length === 0) return 0;
+  let best = 0;
+  let i = 0;
+  let j = 0;
+  while (i < posA.length && j < posB.length) {
+    const a = posA[i]!;
+    const b = posB[j]!;
+    const diff = b - a;
+    if (diff === 1) return 1;
+    if (diff !== 0 && Math.abs(diff) <= 2) best = 0.5;
+    if (a < b) i += 1;
+    else j += 1;
+  }
+  return best;
+}
+
 /**
  * Deterministic lexical retrieval with idf-weighted ranking.
  *
  * Ranking: BM25-style saturation over the query tokens (synonyms and the
- * prior turn's tokens discounted), a bonus for title/heading matches, a boost
- * for the slug the user is viewing, and optional per-kind / per-slug
- * multipliers. Qualification: a chunk must contain at least `coreTokenFloor`
- * of the CURRENT question's tokens, so neither prior context nor ubiquitous
- * tokens alone can rescue an unrelated chunk.
+ * prior turn's tokens discounted), a bonus for title/heading matches, a
+ * lightweight phrase/proximity and title co-occurrence boost, a boost for
+ * the slug the user is viewing, per-kind / per-slug multipliers, and a
+ * per-slug diversity cap with backfill.
  *
- * Fallback: when exact matching returns no chunk at all, prefix matching and
- * bounded typo tolerance are tried once, with reduced weights. A fallback
- * result is kept only when EVERY informative token of the question resolves
- * to corpus vocabulary, so junk or off-topic tokens still lead to abstention.
- *
- * The tokenized corpus is cached per corpus array and locale; treat chunk
- * objects as immutable after they are first searched.
+ * Qualification: a chunk must contain at least `coreTokenFloor` of the
+ * qualifying tokens (current question tokens, plus prior-turn tokens only
+ * for genuine short follow-ups), so topic shifts still abstain.
  */
 export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
   const tokenizer = tokenizerFromConfig(config);
@@ -151,8 +257,12 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
   const k1 = settings.k1 ?? DEFAULT_RETRIEVER.k1;
   const b = settings.b ?? DEFAULT_RETRIEVER.b;
   const priorWeight = settings.priorQueryWeight ?? DEFAULT_RETRIEVER.priorQueryWeight;
+  const maxPerSlug = settings.maxPerSlug ?? DEFAULT_RETRIEVER.maxPerSlug;
   const titleBonus = settings.boosters?.titleBonus ?? DEFAULT_RETRIEVER.titleBonus;
   const preferBoost = settings.boosters?.preferSlug ?? DEFAULT_RETRIEVER.preferSlug;
+  const phraseBoost = settings.boosters?.phraseBoost ?? DEFAULT_RETRIEVER.phraseBoost;
+  const titleCooccurrenceBoost =
+    settings.boosters?.titleCooccurrenceBoost ?? DEFAULT_RETRIEVER.titleCooccurrenceBoost;
   const kindBoosts = settings.boosters?.kinds ?? {};
   const slugBoosts = settings.boosters?.slugs ?? {};
   const fallbackSettings = settings.fallback ?? {};
@@ -234,18 +344,20 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
 
   function rank(
     index: LocaleIndex,
-    coreTokens: readonly string[],
+    qualifyingTokens: readonly string[],
+    orderedQueryTokens: readonly string[],
     scoringTokens: ReadonlyArray<{ token: string; weight: number }>,
     resolved: ReadonlyMap<string, TokenMatch[]> | null,
     limit: number,
-    preferSlug: string | null
+    preferSlug: string | null,
+    slugCap: number
   ): ScoredChunk[] {
     const { documents, averageLength, documentFrequency } = index;
     const idf = (token: string): number => {
       const df = documentFrequency.get(token) ?? 0;
       return Math.log(1 + (documents.length - df + 0.5) / (df + 0.5));
     };
-    // Fallback qualification is strict: every core token must be accounted for.
+    // Fallback qualification is strict: every qualifying token must be accounted for.
     const required = resolved ? 1 : floor;
 
     const scored = documents.map((entry) => {
@@ -254,7 +366,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
         resolved?.get(token) ?? [{ term: token, factor: 1 }];
 
       const matchedCore = new Set(
-        coreTokens.filter((token) => variants(token).some((match) => has(match.term)))
+        qualifyingTokens.filter((token) => variants(token).some((match) => has(match.term)))
       );
 
       let score = 0;
@@ -272,7 +384,46 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
         score += weight * best;
       }
 
-      const qualified = matchedCore.size / coreTokens.length >= required;
+      const qualified = matchedCore.size / qualifyingTokens.length >= required;
+      if (qualified && score > 0) {
+        if (phraseBoost > 0 && orderedQueryTokens.length >= 2) {
+          let pairSum = 0;
+          let pairCount = 0;
+          for (let i = 0; i < orderedQueryTokens.length - 1; i += 1) {
+            const a = orderedQueryTokens[i]!;
+            const bTok = orderedQueryTokens[i + 1]!;
+            if (a === bTok) continue;
+            pairCount += 1;
+            let bestPair = 0;
+            for (const va of variants(a)) {
+              const posA = entry.positions.get(va.term);
+              if (!posA) continue;
+              for (const vb of variants(bTok)) {
+                const w = pairProximityWeight(posA, entry.positions.get(vb.term));
+                if (w > bestPair) bestPair = w;
+                if (bestPair === 1) break;
+              }
+              if (bestPair === 1) break;
+            }
+            pairSum += bestPair;
+          }
+          if (pairCount > 0 && pairSum > 0) {
+            score *= 1 + phraseBoost * (pairSum / pairCount);
+          }
+        }
+        if (titleCooccurrenceBoost > 0 && qualifyingTokens.length >= 2) {
+          let titleHits = 0;
+          for (const token of qualifyingTokens) {
+            if (variants(token).some((match) => entry.titleTerms.has(match.term))) {
+              titleHits += 1;
+            }
+          }
+          if (titleHits >= 2) {
+            score *= 1 + titleCooccurrenceBoost * (titleHits / qualifyingTokens.length);
+          }
+        }
+      }
+
       let multiplier = 1;
       if (preferSlug !== null && entry.chunk.slug === preferSlug) multiplier *= preferBoost;
       multiplier *= kindBoosts[entry.chunk.kind] ?? 1;
@@ -280,11 +431,12 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
       return { chunk: entry.chunk, qualified, score: score * multiplier };
     });
 
-    return scored
+    const sorted = scored
       .filter((entry) => entry.qualified && entry.score > 0)
       .sort((left, right) => right.score - left.score)
-      .slice(0, limit)
       .map((entry) => ({ chunk: entry.chunk, score: entry.score }));
+
+    return selectWithSlugCap(sorted, limit, slugCap);
   }
 
   function applyShortcuts(
@@ -293,6 +445,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     ranked: readonly QaChunk[],
     limit: number
   ): RetrievalResult | null {
+    if (coreTokens.length === 0 || limit <= 0) return null;
     for (const shortcut of shortcuts) {
       if (!coreTokens.some((token) => shortcut.triggerSet.has(token))) continue;
       if (shortcut.requirePure && !coreTokens.every((token) => shortcut.triggerSet.has(token))) continue;
@@ -324,10 +477,13 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     locale: string,
     options?: RetrievalOptions
   ): RetrievalResult {
-    const coreTokens = [...new Set(tokenizer.tokenize(query))];
+    const orderedQueryTokens = tokenizer.tokenize(query);
+    const coreTokens = [...new Set(orderedQueryTokens)];
     const limit = options?.topK ?? topK;
+    const slugCap = options?.maxPerSlug ?? maxPerSlug;
+    const followUp = isShortFollowUp(query, coreTokens, options?.priorQuery);
     const empty: RetrievalResult = { chunks: [], scored: [], coreTokens, shortcut: null };
-    if (coreTokens.length === 0 || chunks.length === 0) return empty;
+    if ((coreTokens.length === 0 && !followUp) || chunks.length === 0) return empty;
     const index = indexFor(chunks, locale);
     if (index.documents.length === 0) return empty;
 
@@ -336,13 +492,26 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
           (token) => !coreTokens.includes(token)
         )
       : [];
+    const qualifyingTokens =
+      followUp && priorTokens.length > 0 ? [...coreTokens, ...priorTokens] : coreTokens;
+    if (qualifyingTokens.length === 0) return empty;
+
     const scoringTokens = [
       ...tokenizer.expand(coreTokens, 1),
-      ...tokenizer.expand(priorTokens, priorWeight),
+      ...tokenizer.expand(priorTokens, coreTokens.length === 0 ? 1 : priorWeight),
     ];
     const preferSlug = options?.preferSlug ?? null;
 
-    const rankedEntries = rank(index, coreTokens, scoringTokens, null, limit, preferSlug);
+    const rankedEntries = rank(
+      index,
+      qualifyingTokens,
+      orderedQueryTokens,
+      scoringTokens,
+      null,
+      limit,
+      preferSlug,
+      slugCap
+    );
     const ranked = rankedEntries.map((entry) => entry.chunk);
     const shortcut = applyShortcuts(coreTokens, index, ranked, limit);
     if (shortcut) return shortcut;
@@ -353,7 +522,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     // Fallback pass: only reached when exact matching (and shortcuts) found nothing.
     const resolved = new Map<string, TokenMatch[]>();
     const kinds = new Set<RetrievalFallback>();
-    for (const token of coreTokens) {
+    for (const token of qualifyingTokens) {
       if (index.documentFrequency.has(token)) {
         resolved.set(token, [{ term: token, factor: 1 }]);
         continue;
@@ -366,7 +535,16 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     if (kinds.size === 0) return empty;
 
     // Synonym and prior-turn tokens keep their exact behaviour in the fallback pass.
-    const fallbackRanked = rank(index, coreTokens, scoringTokens, resolved, limit, preferSlug);
+    const fallbackRanked = rank(
+      index,
+      qualifyingTokens,
+      orderedQueryTokens,
+      scoringTokens,
+      resolved,
+      limit,
+      preferSlug,
+      slugCap
+    );
     if (fallbackRanked.length === 0) return empty;
     return {
       chunks: fallbackRanked.map((entry) => entry.chunk),
@@ -400,4 +578,3 @@ export function retrieveChunks(
 ): QaChunk[] {
   return createRetriever(config).retrieve(query, chunks, locale, options).chunks;
 }
-

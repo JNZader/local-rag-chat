@@ -1,5 +1,6 @@
 import { refusalText, sentinels } from './config.js';
-import type { ChatConfig } from './types.js';
+import { DEFAULT_STOPWORDS } from './defaults.js';
+import type { ChatConfig, QaChunk } from './types.js';
 
 export interface PassageCitationValidation {
   /** Unique 1-based passage IDs cited in order of first appearance. */
@@ -10,8 +11,29 @@ export interface PassageCitationValidation {
   invalid: number[];
 }
 
+export interface SentenceCitationCheck {
+  sentence: string;
+  passageId: number;
+  grounded: boolean;
+  overlap: number;
+  reason?: 'out-of-range' | 'low-overlap' | 'number-mismatch';
+}
+
+export interface CitationGroundingReport {
+  checks: SentenceCitationCheck[];
+  groundedSentences: number;
+  ungroundedSentences: number;
+  groundingRate: number;
+}
+
 const CODE_SPAN = /`[^`]*`/g;
 const PASSAGE_CITE = /\[(\d+)\](?!\()/g;
+const MD_LINK = /\[([^\]]+)\]\([^)]+\)/g;
+const NUMBER_RE = /\b\d[\d.,]*\b/g;
+const GROUNDING_STOPWORDS = new Set([
+  ...(DEFAULT_STOPWORDS.en ?? []),
+  ...(DEFAULT_STOPWORDS.es ?? []),
+]);
 
 /**
  * Extracts numeric passage citations like [1] or [2] from an answer,
@@ -56,6 +78,94 @@ export function filterUngroundedCitations(answer: string, chunkCount: number): s
     .replace(/ ([.,;:!?])/g, '$1')
     .replace(/[ \t]+$/gm, '')
     .trim();
+}
+
+function groundingTokens(text: string): Set<string> {
+  const cleaned = text
+    .replace(CODE_SPAN, ' ')
+    .replace(MD_LINK, '$1')
+    .replace(PASSAGE_CITE, ' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const out = new Set<string>();
+  for (const word of cleaned.split(/[^\p{L}\p{N}]+/u)) {
+    if (word.length < 3 || /^\d+$/.test(word) || GROUNDING_STOPWORDS.has(word)) continue;
+    out.add(word);
+  }
+  return out;
+}
+
+function groundingNumbers(text: string): string[] {
+  const cleaned = text.replace(CODE_SPAN, ' ').replace(MD_LINK, '$1').replace(PASSAGE_CITE, ' ');
+  return [...new Set(cleaned.match(NUMBER_RE) ?? [])];
+}
+
+/**
+ * Deterministic sentence-level citation grounding check: verifies that each
+ * cited passage [n] shares lexical/numeric support with the sentence citing it.
+ */
+export function checkCitationGrounding(
+  answer: string,
+  chunks: readonly Pick<QaChunk, 'title' | 'heading' | 'text'>[],
+  minOverlap = 0.2
+): CitationGroundingReport {
+  const withoutCode = answer.replace(CODE_SPAN, '');
+  const sentences = withoutCode
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const chunkCache = chunks.map((chunk) => {
+    const blob = `${chunk.title} ${chunk.heading ?? ''} ${chunk.text}`;
+    return { tokens: groundingTokens(blob), numbers: new Set(groundingNumbers(blob)) };
+  });
+
+  const checks: SentenceCitationCheck[] = [];
+  let groundedSentences = 0;
+  let ungroundedSentences = 0;
+
+  for (const sentence of sentences) {
+    const ids = extractPassageCitations(sentence);
+    if (ids.length === 0) continue;
+    const sentTokens = groundingTokens(sentence);
+    const sentNumbers = groundingNumbers(sentence);
+    let sentenceGrounded = true;
+
+    for (const id of ids) {
+      if (id < 1 || id > chunkCache.length) {
+        checks.push({ sentence, passageId: id, grounded: false, overlap: 0, reason: 'out-of-range' });
+        sentenceGrounded = false;
+        continue;
+      }
+      const chunk = chunkCache[id - 1]!;
+      let matched = 0;
+      for (const tok of sentTokens) {
+        if (chunk.tokens.has(tok)) matched += 1;
+      }
+      const overlap = sentTokens.size > 0 ? matched / sentTokens.size : 1;
+      const missingNumbers =
+        sentNumbers.length > 0 && sentNumbers.every((num) => !chunk.numbers.has(num));
+      if (missingNumbers) {
+        checks.push({ sentence, passageId: id, grounded: false, overlap, reason: 'number-mismatch' });
+        sentenceGrounded = false;
+      } else if (sentTokens.size > 0 && (matched === 0 || overlap < minOverlap)) {
+        checks.push({ sentence, passageId: id, grounded: false, overlap, reason: 'low-overlap' });
+        sentenceGrounded = false;
+      } else {
+        checks.push({ sentence, passageId: id, grounded: true, overlap });
+      }
+    }
+    if (sentenceGrounded) groundedSentences += 1;
+    else ungroundedSentences += 1;
+  }
+
+  const total = groundedSentences + ungroundedSentences;
+  return {
+    checks,
+    groundedSentences,
+    ungroundedSentences,
+    groundingRate: total > 0 ? groundedSentences / total : 1,
+  };
 }
 
 /**
