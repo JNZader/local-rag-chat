@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { DEFAULT_DOWNLOAD_LABELS } from '../core/defaults.js';
 import type { Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
 import { isModelCached, type LocalProbe, probeLocalBackend, selectQuantization } from '../browser/capabilities.js';
@@ -60,6 +61,8 @@ export function useLocalQa(config: UseLocalQaConfig) {
   const configRef = useRef(config);
   const engineRef = useRef<LocalEngine | null>(null);
   const runRef = useRef(0);
+  const askingRef = useRef(false);
+  const confirmingRef = useRef(false);
   const [turns, setTurns] = useState<LocalTurn[]>([]);
   const [pending, setPending] = useState(false);
 
@@ -68,6 +71,8 @@ export function useLocalQa(config: UseLocalQaConfig) {
 
   const disposeEngine = useCallback(() => {
     runRef.current += 1;
+    askingRef.current = false;
+    confirmingRef.current = false;
     engineRef.current?.dispose();
     engineRef.current = null;
   }, []);
@@ -95,6 +100,9 @@ export function useLocalQa(config: UseLocalQaConfig) {
         engine.dispose();
         return;
       }
+      if (engineRef.current && engineRef.current !== engine) {
+        engineRef.current.dispose();
+      }
       engineRef.current = engine;
       await engine.load({
         device,
@@ -108,9 +116,11 @@ export function useLocalQa(config: UseLocalQaConfig) {
         engine.dispose();
         return;
       }
+      confirmingRef.current = false;
       dispatch({ type: 'ready' });
     } catch (error) {
       if (gen !== runRef.current || disposed(error)) return;
+      confirmingRef.current = false;
       engineRef.current?.dispose();
       engineRef.current = null;
       dispatch({ type: 'load-error' });
@@ -141,6 +151,14 @@ export function useLocalQa(config: UseLocalQaConfig) {
           return;
         }
         const effectiveDtype = selectQuantization(capability, { requested: current.model.dtype });
+        const downloadLabels = {
+          ...DEFAULT_DOWNLOAD_LABELS,
+          ...current.chat.browser?.downloadLabels,
+        };
+        const downloadLabel =
+          effectiveDtype === capability.dtype
+            ? capability.downloadLabel
+            : downloadLabels[effectiveDtype];
         const cached = await (current.isCached
           ? current.isCached(effectiveDtype)
           : isModelCached(current.model.id, effectiveDtype, current.chat.browser?.cacheName));
@@ -149,7 +167,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
           type: 'probe-ready',
           device: capability.device,
           dtype: effectiveDtype,
-          downloadLabel: capability.downloadLabel,
+          downloadLabel,
           cached,
         });
         if (cached) void loadEngine(gen, capability.device, effectiveDtype);
@@ -162,9 +180,12 @@ export function useLocalQa(config: UseLocalQaConfig) {
 
   const confirm = useCallback(() => {
     const current = sessionRef.current;
-    if (current.phase !== 'confirm' || !current.device || !current.dtype) return;
+    if (confirmingRef.current || current.phase !== 'confirm' || !current.device || !current.dtype) return;
+    confirmingRef.current = true;
+    const gen = runRef.current + 1;
+    runRef.current = gen;
     dispatch({ type: 'confirm' });
-    void loadEngine(runRef.current, current.device, current.dtype);
+    void loadEngine(gen, current.device, current.dtype);
   }, [loadEngine]);
 
   const cancel = useCallback(() => {
@@ -175,12 +196,14 @@ export function useLocalQa(config: UseLocalQaConfig) {
   const ask = useCallback(
     async (query: string, context: LocalAskContext): Promise<'handled' | 'fallback'> => {
       if (!shouldAnswerLocally(sessionRef.current)) return 'fallback';
+      if (askingRef.current) return 'handled';
       const engine = engineRef.current;
       if (!engine) {
         dispatch({ type: 'generation-error' });
         return 'fallback';
       }
 
+      askingRef.current = true;
       const current = configRef.current;
       const userId = crypto.randomUUID();
       const assistantId = crypto.randomUUID();
@@ -226,6 +249,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
         }
         return 'fallback';
       } finally {
+        askingRef.current = false;
         setPending(false);
       }
     },

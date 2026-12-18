@@ -33,7 +33,9 @@ export function sourceList(chunks: readonly QaChunk[], includePassageId = false)
 }
 
 function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) =>
+    Object.hasOwn(values, key) ? values[key]! : whole
+  );
 }
 
 export function languageName(config: ChatConfig, locale: string): string {

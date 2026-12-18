@@ -26,9 +26,7 @@ export interface CitationGroundingReport {
   groundingRate: number;
 }
 
-const FENCED_CODE = /```[\s\S]*?```/g;
-const CODE_SPAN = /`[^`]*`/g;
-const CODE_SEGMENT = /(```[\s\S]*?```|`[^`]*`)/g;
+const CODE_TOKEN = /(?:```[\s\S]*?```|~~~[\s\S]*?~~~|(`+)(?!`)[\s\S]*?\1(?!`))/g;
 const PASSAGE_CITE = /\[(\d+)\](?!\()/g;
 const MD_LINK = /\[([^\]]+)\]\([^)]+\)/g;
 const NUMBER_RE = /\b\d[\d.,]*\b/g;
@@ -41,8 +39,25 @@ const GROUNDING_STOPWORDS = new Set([
   'pero', 'mas', 'muy', 'sin', 'esto', 'eso', 'esta', 'este', 'ese', 'esa',
 ]);
 
-function stripCode(text: string): string {
-  return text.replace(FENCED_CODE, '').replace(CODE_SPAN, '');
+function splitCodeSegments(text: string): Array<{ text: string; isCode: boolean }> {
+  const segments: Array<{ text: string; isCode: boolean }> = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(CODE_TOKEN)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, start), isCode: false });
+    }
+    segments.push({ text: match[0], isCode: true });
+    lastIndex = start + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), isCode: false });
+  }
+  return segments;
+}
+
+function stripCode(text: string, replacement = ''): string {
+  return text.replace(CODE_TOKEN, replacement);
 }
 
 /**
@@ -79,27 +94,24 @@ export function validatePassageCitations(
 
 /** Strips out-of-range numeric passage citations like [9] when only 3 chunks were retrieved. */
 export function filterUngroundedCitations(answer: string, chunkCount: number): string {
-  const segments = answer.split(CODE_SEGMENT);
-  const rebuilt = segments
-    .map((segment, index) => {
-      if (index % 2 === 1) return segment;
-      return segment
+  const rebuilt = splitCodeSegments(answer)
+    .map(({ text, isCode }) => {
+      if (isCode) return text;
+      return text
         .replace(PASSAGE_CITE, (full, rawId: string) => {
           const id = Number(rawId);
           return Number.isInteger(id) && id >= 1 && id <= chunkCount ? full : '';
         })
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/ ([.,;:!?])/g, '$1')
-        .replace(/[ \t]+$/gm, '');
+        .replace(/[ \t]+(?=\r?\n)/g, '');
     })
     .join('');
   return rebuilt.trim();
 }
 
 function groundingTokens(text: string): Set<string> {
-  const cleaned = text
-    .replace(FENCED_CODE, ' ')
-    .replace(CODE_SPAN, ' ')
+  const cleaned = stripCode(text, ' ')
     .replace(MD_LINK, '$1')
     .replace(PASSAGE_CITE, ' ')
     .toLowerCase()
@@ -114,9 +126,7 @@ function groundingTokens(text: string): Set<string> {
 }
 
 function groundingNumbers(text: string): string[] {
-  const cleaned = text
-    .replace(FENCED_CODE, ' ')
-    .replace(CODE_SPAN, ' ')
+  const cleaned = stripCode(text, ' ')
     .replace(MD_LINK, '$1')
     .replace(PASSAGE_CITE, ' ');
   return [...new Set(cleaned.match(NUMBER_RE) ?? [])];
@@ -150,6 +160,12 @@ export function checkCitationGrounding(
     if (ids.length === 0) continue;
     const sentTokens = groundingTokens(sentence);
     const sentNumbers = groundingNumbers(sentence);
+    const citedNumbersUnion = new Set<string>();
+    for (const id of ids) {
+      if (id >= 1 && id <= chunkCache.length) {
+        for (const num of chunkCache[id - 1]!.numbers) citedNumbersUnion.add(num);
+      }
+    }
     let sentenceGrounded = true;
 
     for (const id of ids) {
@@ -165,7 +181,7 @@ export function checkCitationGrounding(
       }
       const overlap = sentTokens.size > 0 ? matched / sentTokens.size : 1;
       const missingNumbers =
-        sentNumbers.length > 0 && sentNumbers.some((num) => !chunk.numbers.has(num));
+        sentNumbers.length > 0 && sentNumbers.some((num) => !citedNumbersUnion.has(num));
       if (missingNumbers) {
         checks.push({ sentence, passageId: id, grounded: false, overlap, reason: 'number-mismatch' });
         sentenceGrounded = false;

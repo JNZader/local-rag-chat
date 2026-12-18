@@ -196,4 +196,91 @@ describe('useLocalQa', () => {
     expect(hook2.api.session.phase).toBe('off');
     expect(hook2.api.session.degraded).toBe(true);
   });
+
+  it('ignores overlapping ask() without tearing down the active generation or engine', async () => {
+    let finishFirst: (text: string) => void = () => {};
+    const firstPromise = new Promise<string>((resolve) => {
+      finishFirst = resolve;
+    });
+    const engine = fakeEngine();
+    engine.generate.mockImplementationOnce(async ({ onToken }: { onToken?: (t: string) => void }) => {
+      onToken?.('Widgets ');
+      return await firstPromise;
+    });
+    const hook = mount({ createEngine: () => engine });
+    await bringUp(hook);
+
+    let firstOutcome: string | undefined;
+    let secondOutcome: string | undefined;
+    const p1 = act(async () => {
+      firstOutcome = await hook.api.ask('what are widgets', {
+        locale: 'en',
+        path: '/',
+        priorQuery: null,
+      });
+    });
+    await flush();
+    await act(async () => {
+      secondOutcome = await hook.api.ask('second overlapping question', {
+        locale: 'en',
+        path: '/',
+        priorQuery: null,
+      });
+    });
+    expect(secondOutcome).toBe('handled');
+    expect(engine.generate).toHaveBeenCalledTimes(1);
+    expect(engine.dispose).not.toHaveBeenCalled();
+    expect(hook.api.session.phase).toBe('ready');
+
+    finishFirst('Widgets are modular components.');
+    await p1;
+    expect(firstOutcome).toBe('handled');
+    expect(hook.api.turns).toHaveLength(2);
+    expect(hook.api.turns[1]?.text).toBe('Widgets are modular components.');
+    expect(engine.dispose).not.toHaveBeenCalled();
+  });
+
+  it('guards rapid double confirm() so only one engine is created and none leaks', async () => {
+    const engines: ReturnType<typeof fakeEngine>[] = [];
+    const hook = mount({
+      createEngine: () => {
+        const eng = fakeEngine();
+        engines.push(eng);
+        return eng;
+      },
+    });
+    await act(async () => hook.api.toggle());
+    await flush();
+    expect(hook.api.session.phase).toBe('confirm');
+
+    await act(async () => {
+      hook.api.confirm();
+      hook.api.confirm();
+    });
+    await flush();
+    expect(engines).toHaveLength(1);
+    expect(engines[0]?.load).toHaveBeenCalledTimes(1);
+    expect(hook.api.session.phase).toBe('ready');
+  });
+
+  it('computes downloadLabel from effectiveDtype when model.dtype overrides capability.dtype', async () => {
+    const hook = mount({
+      model: { id: 'owner/model', revision: 'rev1', dtype: 'q4' },
+      chat: {
+        locales: { default: 'en', supported: ['en'] },
+        browser: { downloadLabels: { q4f16: '~250 MB', q4: '~180 MB' } },
+      },
+      probe: async () => ({
+        supported: true,
+        device: 'webgpu',
+        dtype: 'q4f16',
+        downloadLabel: '~250 MB',
+      }),
+    });
+    await act(async () => hook.api.toggle());
+    await flush();
+    expect(hook.api.session.phase).toBe('confirm');
+    expect(hook.api.session.dtype).toBe('q4');
+    expect(hook.api.session.downloadLabel).toBe('~180 MB');
+  });
 });

@@ -161,13 +161,9 @@ export function tokenizerFromConfig(config: ChatConfig, locale?: string): Tokeni
   const stopwordLocales = [activeLocale];
   const custom = flatten(retriever.stopwords, stopwordLocales);
   const defaultStopwords = defaultsFor(DEFAULT_STOPWORDS, stopwordLocales);
-  const fallbackStopwords =
-    defaultStopwords.length > 0
-      ? defaultStopwords
-      : defaultsFor(DEFAULT_STOPWORDS, [config.locales.default]);
   const stopwords = retriever.replaceDefaultStopwords
     ? custom
-    : [...fallbackStopwords, ...custom];
+    : [...defaultStopwords, ...custom];
   const greetingLocales = config.locales.supported;
   const greetingWords = [
     ...defaultsFor(DEFAULT_GREETING_WORDS, greetingLocales),

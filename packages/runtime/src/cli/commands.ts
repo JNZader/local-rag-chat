@@ -290,18 +290,16 @@ export async function loadCustomRetriever(modulePath: string, config: ChatConfig
   return candidate;
 }
 
-function loadEmbeddingsModel(
+function resolveEmbeddingsPath(
   rest: readonly string[],
   configPath: string,
   config: ChatConfig
-): StaticEmbeddingModel | null {
+): string | null {
   const embeddingsFlag = flag(rest, '--embeddings');
-  const configEmbeddings =
-    config.retriever?.hybrid?.enabled !== false ? config.retriever?.hybrid?.embeddingsPath : undefined;
-  const embeddingsPath =
-    embeddingsFlag ?? (configEmbeddings ? resolve(dirname(configPath), configEmbeddings) : undefined);
-  if (!embeddingsPath) return null;
-  return parseStaticEmbeddings(readJsonFile(embeddingsPath, 'embeddings'));
+  const configEmbeddings = config.retriever?.hybrid?.embeddingsPath;
+  return (
+    embeddingsFlag ?? (configEmbeddings ? resolve(dirname(configPath), configEmbeddings) : null)
+  );
 }
 
 /**
@@ -338,13 +336,26 @@ export async function runBridge(
     if (!corpusPath) throw new BridgeError('prepare needs --corpus');
     const corpus = readCorpus(readJsonFile(corpusPath, 'corpus'));
 
-    const embeddingsModel =
+    const resolvedEmbeddingsPath =
       !options.retriever && !options.retrieverFactory
-        ? loadEmbeddingsModel(rest, configPath, config)
+        ? resolveEmbeddingsPath(rest, configPath, config)
         : null;
+    let embeddingsModel: StaticEmbeddingModel | null = null;
+    let embeddingsLoaded = false;
+    const getEmbeddingsModel = (): StaticEmbeddingModel | null => {
+      if (!embeddingsLoaded) {
+        embeddingsLoaded = true;
+        if (resolvedEmbeddingsPath) {
+          embeddingsModel = parseStaticEmbeddings(readJsonFile(resolvedEmbeddingsPath, 'embeddings'));
+        }
+      }
+      return embeddingsModel;
+    };
     const chunkEmbeddingCache = new Map<string, Map<string, Float32Array>>();
-    const chunkEmbeddingsFor = (effectiveConfig: ChatConfig): Map<string, Float32Array> | undefined => {
-      if (!embeddingsModel) return undefined;
+    const chunkEmbeddingsFor = (
+      effectiveConfig: ChatConfig,
+      model: StaticEmbeddingModel
+    ): Map<string, Float32Array> => {
       const key = JSON.stringify({
         stopwords: effectiveConfig.retriever?.stopwords ?? null,
         replaceDefaultStopwords: effectiveConfig.retriever?.replaceDefaultStopwords ?? false,
@@ -357,7 +368,7 @@ export async function runBridge(
         const locales = [...new Set(corpus.map((chunk) => chunk.locale))];
         for (const locale of locales) {
           const subset = corpus.filter((chunk) => chunk.locale === locale);
-          const vectors = buildChunkEmbeddings(subset, embeddingsModel, tokenizerFromConfig(effectiveConfig, locale));
+          const vectors = buildChunkEmbeddings(subset, model, tokenizerFromConfig(effectiveConfig, locale));
           for (const [id, vec] of vectors) cached.set(id, vec);
         }
         chunkEmbeddingCache.set(key, cached);
@@ -368,9 +379,15 @@ export async function runBridge(
     const buildRetriever = async (effectiveConfig: ChatConfig): Promise<Retriever | undefined> => {
       if (options.retrieverFactory) return await options.retrieverFactory(effectiveConfig);
       if (options.retriever) return options.retriever;
-      if (embeddingsModel && effectiveConfig.retriever?.hybrid?.enabled !== false) {
-        return createHybridRetriever(effectiveConfig, embeddingsModel, {
-          chunkEmbeddings: chunkEmbeddingsFor(effectiveConfig),
+      const hybridEnabled = effectiveConfig.retriever?.hybrid?.enabled;
+      if (hybridEnabled === false) return undefined;
+      const model = getEmbeddingsModel();
+      if (hybridEnabled === true && !model) {
+        throw new BridgeError('hybrid retriever enabled but no embeddingsPath was configured');
+      }
+      if (model) {
+        return createHybridRetriever(effectiveConfig, model, {
+          chunkEmbeddings: chunkEmbeddingsFor(effectiveConfig, model),
         });
       }
       return undefined;

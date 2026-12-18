@@ -92,6 +92,9 @@ export function parseChatConfig(value: unknown): ChatConfig {
     if (retriever.hybrid !== undefined) {
       const hybrid = retriever.hybrid;
       if (!isRecord(hybrid)) throw new ConfigError('retriever.hybrid must be an object');
+      if (hybrid.enabled !== undefined && typeof hybrid.enabled !== 'boolean') {
+        throw new ConfigError('retriever.hybrid.enabled must be a boolean');
+      }
       for (const key of [
         'bm25Weight',
         'semanticWeight',
@@ -113,7 +116,7 @@ export function parseChatConfig(value: unknown): ChatConfig {
     if (retriever.fallback !== undefined) {
       const fallback = retriever.fallback;
       if (!isRecord(fallback)) throw new ConfigError('retriever.fallback must be an object');
-      for (const key of ['typoTolerance', 'prefixMatching']) {
+      for (const key of ['enabled', 'typoTolerance', 'prefixMatching']) {
         if (fallback[key] !== undefined && typeof fallback[key] !== 'boolean') {
           throw new ConfigError(`retriever.fallback.${key} must be a boolean`);
         }

@@ -42,7 +42,7 @@ export interface Bm25Retriever extends Retriever {
   ): RetrievalResult;
 }
 
-const FOLLOW_UP_MARKERS = new Set([
+export const FOLLOW_UP_MARKERS = new Set([
   'eso', 'esto', 'ese', 'esa', 'esos', 'esas', 'ellos', 'ellas', 'aquello', 'mismo', 'misma',
   'it', 'its', 'that', 'this', 'they', 'them', 'those', 'these',
 ]);
@@ -51,6 +51,14 @@ const FOLLOW_UP_PREFIXES = [
   'what about ', 'how about ', 'tell me more', 'and what ', 'and how ',
   'que hay de ', 'y sobre ', 'contame mas', 'cuentame mas',
 ];
+export const GENERIC_FOLLOW_UP_TOKENS = new Set([
+  'me', 'us', 'you', 'him', 'her', 'te', 'le', 'les', 'nos', 'lo', 'la', 'los', 'las', 'se',
+  'work', 'works', 'working', 'more', 'tell', 'detail', 'details', 'explain',
+  'example', 'examples', 'use', 'used', 'using', 'help', 'mean', 'means',
+  'funciona', 'funcionan', 'mas', 'detalle', 'detalles', 'explica', 'explicame',
+  'contame', 'cuentame', 'ejemplo', 'ejemplos', 'usa', 'usan', 'usar', 'sirve',
+  'sirven', 'hace', 'hacen', 'ayuda',
+]);
 
 function rawNormalizedWords(text: string): string[] {
   return text
@@ -67,6 +75,14 @@ function rawNormalizedWords(text: string): string[] {
  * containing an anaphora/continuation marker in EN/ES). Standalone topic
  * shifts and bare unrelated single-word queries return false.
  */
+function hasFollowUpSignal(raw: readonly string[]): boolean {
+  if (raw.length === 0) return false;
+  if (FOLLOW_UP_STARTERS.has(raw[0] ?? '')) return true;
+  if (raw.some((word) => FOLLOW_UP_MARKERS.has(word))) return true;
+  const joined = raw.join(' ');
+  return FOLLOW_UP_PREFIXES.some((prefix) => joined.startsWith(prefix));
+}
+
 export function isShortFollowUp(
   query: string,
   coreTokens: readonly string[],
@@ -75,13 +91,8 @@ export function isShortFollowUp(
   if (!priorQuery || !priorQuery.trim()) return false;
   const raw = rawNormalizedWords(query);
   if (raw.length === 0) return false;
-  if (coreTokens.length === 0) return true;
-  if (coreTokens.length <= 3) {
-    if (FOLLOW_UP_STARTERS.has(raw[0] ?? '')) return true;
-    if (raw.some((word) => FOLLOW_UP_MARKERS.has(word))) return true;
-    const joined = raw.join(' ');
-    if (FOLLOW_UP_PREFIXES.some((prefix) => joined.startsWith(prefix))) return true;
-  }
+  if (coreTokens.length === 0) return hasFollowUpSignal(raw);
+  if (coreTokens.length <= 3) return hasFollowUpSignal(raw);
   return false;
 }
 
@@ -352,7 +363,8 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
     resolved: ReadonlyMap<string, TokenMatch[]> | null,
     limit: number,
     preferSlug: string | null,
-    slugCap: number
+    slugCap: number,
+    requiredCurrentTokens: readonly string[] = []
   ): ScoredChunk[] {
     const { documents, averageLength, documentFrequency } = index;
     const idf = (token: string): number => {
@@ -386,7 +398,10 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
         score += weight * best;
       }
 
-      const qualified = matchedCore.size / qualifyingTokens.length >= required;
+      const matchesCurrentTopic =
+        requiredCurrentTokens.length === 0 ||
+        requiredCurrentTokens.some((token) => variants(token).some((match) => has(match.term)));
+      const qualified = matchesCurrentTopic && matchedCore.size / qualifyingTokens.length >= required;
       if (qualified && score > 0) {
         if (phraseBoost > 0 && orderedQueryTokens.length >= 2) {
           let pairSum = 0;
@@ -495,8 +510,15 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
           (token) => !coreTokens.includes(token)
         )
       : [];
+    const requiredCurrentTokens = followUp
+      ? coreTokens.filter(
+          (token) => !GENERIC_FOLLOW_UP_TOKENS.has(token) && !FOLLOW_UP_MARKERS.has(token)
+        )
+      : [];
     const qualifyingTokens =
-      followUp && priorTokens.length > 0 ? [...coreTokens, ...priorTokens] : coreTokens;
+      followUp && priorTokens.length > 0
+        ? [...requiredCurrentTokens, ...priorTokens]
+        : coreTokens;
     if (qualifyingTokens.length === 0) return empty;
 
     const scoringTokens = [
@@ -513,7 +535,8 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
       null,
       limit,
       preferSlug,
-      slugCap
+      slugCap,
+      requiredCurrentTokens
     );
     const ranked = rankedEntries.map((entry) => entry.chunk);
     const shortcut = applyShortcuts(coreTokens, index, ranked, limit);
@@ -546,7 +569,8 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
       resolved,
       limit,
       preferSlug,
-      slugCap
+      slugCap,
+      requiredCurrentTokens
     );
     if (fallbackRanked.length === 0) return empty;
     return {

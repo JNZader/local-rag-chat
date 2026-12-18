@@ -153,15 +153,19 @@ export function createLocalEngine(options: EngineOptions): LocalEngine {
         progressListeners: [onProgress],
         timer,
       };
-      send({
-        type: 'load',
-        requestId: id,
-        device,
-        dtype,
-        model: options.model,
-        generation,
-        wasmPaths: options.wasmPaths,
-      });
+      try {
+        send({
+          type: 'load',
+          requestId: id,
+          device,
+          dtype,
+          model: options.model,
+          generation,
+          wasmPaths: options.wasmPaths,
+        });
+      } catch (error) {
+        failLoad(error instanceof Error ? error : new Error(String(error)));
+      }
       return promise;
     },
     generate({ system, question, onToken }) {
@@ -177,7 +181,11 @@ export function createLocalEngine(options: EngineOptions): LocalEngine {
           }
         }, generateTimeout);
         pendingGenerate = { id, resolve, reject, onToken, timer };
-        send({ type: 'generate', requestId: id, system, question });
+        try {
+          send({ type: 'generate', requestId: id, system, question });
+        } catch (error) {
+          failGenerate(error instanceof Error ? error : new Error(String(error)));
+        }
       });
     },
     dispose() {

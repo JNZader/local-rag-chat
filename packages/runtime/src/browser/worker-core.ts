@@ -105,18 +105,24 @@ export function createWorkerController(
     post({ type: 'done', ...(requestId !== undefined ? { requestId } : {}), text });
   }
 
+  let tail: Promise<void> = Promise.resolve();
+
   return {
-    async handle(message) {
-      try {
-        if (message.type === 'load') await load(message);
-        else await generate(message.system, message.question, message.requestId);
-      } catch (error) {
-        post({
-          type: 'error',
-          ...(message.requestId !== undefined ? { requestId: message.requestId } : {}),
-          message: workerErrorMessage(error),
-        });
-      }
+    handle(message) {
+      const next = tail.then(async () => {
+        try {
+          if (message.type === 'load') await load(message);
+          else await generate(message.system, message.question, message.requestId);
+        } catch (error) {
+          post({
+            type: 'error',
+            ...(message.requestId !== undefined ? { requestId: message.requestId } : {}),
+            message: workerErrorMessage(error),
+          });
+        }
+      });
+      tail = next.catch(() => {});
+      return next;
     },
   };
 }

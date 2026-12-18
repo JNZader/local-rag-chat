@@ -2,6 +2,8 @@ import { DEFAULT_RETRIEVER } from './defaults.js';
 import {
   CorpusIndexCache,
   createBm25Retriever,
+  FOLLOW_UP_MARKERS,
+  GENERIC_FOLLOW_UP_TOKENS,
   isShortFollowUp,
   selectWithSlugCap,
   type Bm25Retriever,
@@ -151,7 +153,7 @@ export function embedText(
   const sum = new Float32Array(model.dim);
   let matched = 0;
   for (const token of tokens) {
-    const vec = model.vectors[token];
+    const vec = Object.hasOwn(model.vectors, token) ? model.vectors[token] : undefined;
     if (!vec || vec.length !== model.dim) continue;
     for (let i = 0; i < model.dim; i += 1) {
       sum[i] = (sum[i] ?? 0) + (vec[i] ?? 0);
@@ -173,7 +175,10 @@ export function buildChunkEmbeddings(
 ): Map<string, Float32Array> {
   const map = new Map<string, Float32Array>();
   for (const chunk of chunks) {
-    const precomputed = model.chunkVectors?.[chunk.id];
+    const precomputed =
+      model.chunkVectors && Object.hasOwn(model.chunkVectors, chunk.id)
+        ? model.chunkVectors[chunk.id]
+        : undefined;
     if (precomputed && precomputed.length === model.dim) {
       map.set(chunk.id, l2Normalize(precomputed));
       continue;
@@ -245,11 +250,18 @@ export function createHybridRetriever(
       return lexical;
     }
 
+    const topicTokens = followUp
+      ? coreTokens.filter(
+          (token) => !GENERIC_FOLLOW_UP_TOKENS.has(token) && !FOLLOW_UP_MARKERS.has(token)
+        )
+      : [];
     const semanticQuery =
       followUp && retrievalOptions?.priorQuery
         ? `${retrievalOptions.priorQuery} ${query}`
         : query;
     const queryVec = embedText(semanticQuery, embeddings, activeTokenizer);
+    const currentTopicVec =
+      topicTokens.length > 0 ? embedText(query, embeddings, activeTokenizer) : null;
     const chunkVectors =
       cachedVectors ??
       vectorCache.get(chunks, locale, () => buildChunkEmbeddings(scoped, embeddings, activeTokenizer));
@@ -275,6 +287,11 @@ export function createHybridRetriever(
         if (!vec) continue;
         const sim = cosineSimilarity(queryVec, vec);
         const hasLexical = lexicalIds.has(chunk.id);
+        if (!hasLexical && topicTokens.length > 0) {
+          if (!currentTopicVec || cosineSimilarity(currentTopicVec, vec) < cfg.minCosineScore) {
+            continue;
+          }
+        }
         const requiredCosine = hasLexical ? cfg.minCosineScore : semanticOnlyFloor;
         if (sim < requiredCosine) continue;
         if (!hasLexical && lexicalFloor > 0 && qualifyingTokens.length > 0) {
