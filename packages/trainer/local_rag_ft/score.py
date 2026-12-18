@@ -15,6 +15,8 @@ from local_rag_ft.textutil import BARE_URL, LINK, normalize
 
 Expect = Literal["answer", "refusal", "greeting"]
 Label = Literal["faithful", "partial", "invented", "refusal-correct", "refusal-wrong"]
+Faithfulness = Literal["faithful", "unsupported", "non_answer"]
+SliceKind = Literal["answered", "refused"]
 
 DEFAULT_GREETING_TOKENS = frozenset({"hello", "hi", "hey", "hola", "buenas"})
 
@@ -158,3 +160,46 @@ def score_answer(
     matched, total = fact_overlap(answer, key_facts)
     label = "faithful" if matched == total else "partial"
     return Score(label, matched, total)
+
+
+def slice_kind(expect: Expect | str) -> SliceKind:
+    """Group evaluation questions into answerable ('answered') vs abstention ('refused') slices."""
+    return "refused" if expect == "refusal" else "answered"
+
+
+def classify_faithfulness(expect: Expect | str, label: Label | str) -> Faithfulness:
+    """Map a deterministic rubric label into faithful / unsupported / non_answer."""
+    if expect == "refusal":
+        return "faithful" if label == "refusal-correct" else "unsupported"
+    if label == "faithful":
+        return "faithful"
+    if label == "refusal-wrong":
+        return "non_answer"
+    return "unsupported"
+
+
+def _empty_slice() -> dict[str, int]:
+    return {"total": 0, "faithful": 0, "unsupported": 0, "non_answer": 0}
+
+
+def faithfulness_breakdown(
+    items: list[dict[str, Any]],
+    *,
+    verdict_key: str = "faithfulness",
+) -> dict[str, dict[str, int]]:
+    """Aggregate faithful / unsupported / non_answer counts split by answered vs refused slices."""
+    answered = _empty_slice()
+    refused = _empty_slice()
+    overall = _empty_slice()
+    for item in items:
+        expect = str(item.get("expect") or "answer")
+        kind = slice_kind(expect)
+        verdict = item.get(verdict_key)
+        if verdict not in {"faithful", "unsupported", "non_answer"}:
+            verdict = classify_faithfulness(expect, str(item.get("label") or "partial"))
+        bucket = refused if kind == "refused" else answered
+        bucket["total"] += 1
+        bucket[verdict] += 1
+        overall["total"] += 1
+        overall[verdict] += 1
+    return {"answered": answered, "refused": refused, "overall": overall}

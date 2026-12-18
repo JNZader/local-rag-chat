@@ -176,7 +176,25 @@ def _train_unsloth(fast: Any, project: Project, kept: list[dict[str, Any]], out:
     model.save_pretrained_merged(str(out), tokenizer, save_method="merged_16bit")
 
 
-def train(project: Project, train_path: Path | None = None, out: Path | None = None) -> Path:
+def _merge_adapter_checkpoint(base_model: str, checkpoint: Path, out: Path) -> None:
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(base_model)
+    base = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=torch.bfloat16, device_map="auto")
+    merged = PeftModel.from_pretrained(base, str(checkpoint)).merge_and_unload()
+    merged.save_pretrained(out)
+    tokenizer.save_pretrained(out)
+
+
+def train(
+    project: Project,
+    train_path: Path | None = None,
+    out: Path | None = None,
+    *,
+    select_by_eval: bool = False,
+) -> Path:
     import torch
 
     if not torch.cuda.is_available():
@@ -203,5 +221,25 @@ def train(project: Project, train_path: Path | None = None, out: Path | None = N
         _train_trl(project, kept, target)
     else:
         _train_unsloth(fast, project, kept, target)
+    should_select = select_by_eval or bool(project.lora.get("selectCheckpointByEval"))
+    checkpoints_dir = target / "checkpoints"
+    if should_select and checkpoints_dir.is_dir():
+        from local_rag_ft.checkpoints import discover_checkpoints, select_best_checkpoint
+        from local_rag_ft.evaluate import hf_generator, run_eval
+
+        if discover_checkpoints(checkpoints_dir):
+            def _eval_ckpt(ckpt: Path) -> dict[str, Any]:
+                tmp_merged = target / "_eval_tmp" / ckpt.name
+                tmp_merged.mkdir(parents=True, exist_ok=True)
+                _merge_adapter_checkpoint(project.base_model, ckpt, tmp_merged)
+                return run_eval(project, generate=hf_generator(tmp_merged, project.generation))
+
+            selection = select_best_checkpoint(
+                checkpoints_dir,
+                _eval_ckpt,
+                out_path=project.artifact("checkpoint-selection.json"),
+            )
+            _merge_adapter_checkpoint(project.base_model, selection.best, target)
+            print(f"selected checkpoint {selection.best.name} (step {selection.best_step})")
     print(f"merged model in {target}")
     return target

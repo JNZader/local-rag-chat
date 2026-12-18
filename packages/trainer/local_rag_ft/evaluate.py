@@ -16,7 +16,8 @@ from local_rag_ft.config import PREPARED_FILE, Project
 from local_rag_ft.corpus import load_corpus
 from local_rag_ft.gate import invented_count, refusals_broken, useful_count
 from local_rag_ft.questions import auto_questions, changed_chunks, held_out_queries, load_eval_questions
-from local_rag_ft.score import Rubric, score_answer
+from local_rag_ft.judge import JudgeFn, apply_judge
+from local_rag_ft.score import Rubric, classify_faithfulness, faithfulness_breakdown, score_answer, slice_kind
 from local_rag_ft.textutil import corpus_sha, normalize, strip_thinking
 
 Generate = Callable[[str, str], str]
@@ -48,7 +49,9 @@ def score_prepared(
     return {
         "id": question["id"],
         "expect": question["expect"],
+        "slice": slice_kind(question["expect"]),
         "label": scored.label,
+        "faithfulness": classify_faithfulness(question["expect"], scored.label),
         "query": question["query"],
         "locale": question["locale"],
         "matchedFacts": scored.matched_facts,
@@ -122,14 +125,18 @@ def hf_generator(merged: Path, generation: dict[str, Any]) -> Generate:
     return generate
 
 
-def summarize(items: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
+def summarize(items: list[dict[str, Any]], *, judge_breakdown: dict[str, Any] | None = None) -> dict[str, Any]:
+    summary: dict[str, Any] = {
         "total": len(items),
         "useful": useful_count(items),
         "invented": invented_count(items),
         "refusalsBroken": refusals_broken(items),
+        "breakdown": faithfulness_breakdown(items),
         "items": items,
     }
+    if judge_breakdown is not None:
+        summary["judgeBreakdown"] = judge_breakdown
+    return summary
 
 
 def run_eval(
@@ -139,6 +146,7 @@ def run_eval(
     bridge: Bridge | None = None,
     previous: list[dict[str, Any]] | None | Callable[[str, str], list[dict[str, Any]] | None] = previous_corpus,
     merged: Path | None = None,
+    judge: JudgeFn | None = None,
 ) -> dict[str, Any]:
     """Score every fixed question and every question about changed chunks."""
     fixed = [{**item, "group": "fixed"} for item in load_eval_questions(project.eval_questions_path)]
@@ -174,9 +182,14 @@ def run_eval(
     rubric = Rubric.from_project(project)
     fixed_items: list[dict[str, Any]] = []
     auto_items: list[dict[str, Any]] = []
+    chunks_by_id: dict[str, list[dict[str, Any]]] = {}
     for question in questions:
-        scored = score_prepared(question, by_id[question["id"]], generate, rubric)
+        prep = by_id[question["id"]]
+        chunks_by_id[str(question["id"])] = list(prep.get("chunks") or [])
+        scored = score_prepared(question, prep, generate, rubric)
         (auto_items if question.get("group") == "auto" else fixed_items).append(scored)
+    fixed_judge = apply_judge(fixed_items, judge, chunks_by_id) if judge is not None else None
+    auto_judge = apply_judge(auto_items, judge, chunks_by_id) if (judge is not None and auto_items) else None
     return {
         "version": 1,
         "createdAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -185,8 +198,8 @@ def run_eval(
         "previousRevision": revision,
         "corpusSha256": corpus_sha(chunks),
         "decoding": "greedy",
-        "fixed": summarize(fixed_items),
-        "auto": summarize(auto_items),
+        "fixed": summarize(fixed_items, judge_breakdown=fixed_judge),
+        "auto": summarize(auto_items, judge_breakdown=auto_judge),
         "gate": None,
     }
 

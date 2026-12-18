@@ -34,8 +34,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train = sub.add_parser("train", parents=[common], help="LoRA SFT and merge")
     train.add_argument("--train-file", help="override the dataset path")
+    train.add_argument(
+        "--select-best-checkpoint",
+        action="store_true",
+        help="evaluate saved checkpoints and merge the best one on faithfulness/abstention",
+    )
     evaluate = sub.add_parser("eval", parents=[common], help="score the merged model")
     evaluate.add_argument("--merged", help="merged model directory")
+    evaluate.add_argument(
+        "--llm-judge",
+        action="store_true",
+        help="dev-only: run an OpenAI-compatible LLM judge (configured via LOCAL_RAG_JUDGE_* env vars)",
+    )
     gate_args = argparse.ArgumentParser(add_help=False)
     gate_args.add_argument("--min-useful", type=int, help="absolute useful-score floor")
     gate_args.add_argument("--min-useful-ratio", type=float, help="useful fraction of the questions (0-1)")
@@ -86,7 +96,11 @@ def cmd_train(args: argparse.Namespace) -> int:
     from local_rag_ft.train_lora import train
 
     project = _project(args)
-    train(project, Path(args.train_file) if args.train_file else None)
+    train(
+        project,
+        Path(args.train_file) if args.train_file else None,
+        select_by_eval=bool(args.select_best_checkpoint),
+    )
     return 0
 
 
@@ -94,7 +108,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
     from local_rag_ft.evaluate import run_eval, write_report
 
     project = _project(args)
-    report = run_eval(project, merged=Path(args.merged) if args.merged else None)
+    judge = None
+    if args.llm_judge:
+        from local_rag_ft.judge import OpenAICompatibleJudge
+
+        judge = OpenAICompatibleJudge()
+    report = run_eval(project, merged=Path(args.merged) if args.merged else None, judge=judge)
     write_report(report, project.report_path)
     return 0
 
