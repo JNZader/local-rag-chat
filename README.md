@@ -241,6 +241,14 @@ The workflow has no pull-request trigger of its own. Call it from `push` to the 
       "kinds": { "faq": 1.1 },  // type boosters
       "slugs": { "pricing": 1.2 }
     },
+    "fallback": {               // only when exact matching returns no chunk
+      "typoTolerance": true,    // 1 edit for 4-7 chars, 2 edits from 8 chars
+      "prefixMatching": true,   // tokens of at least minPrefixLength chars
+      "typoWeight": 0.5,
+      "prefixWeight": 0.6,
+      "minPrefixLength": 4,
+      "maxPrefixExpansions": 8
+    },
     "shortcuts": [              // data-driven replacement for hard-coded intents
       { "id": "about", "triggers": ["company", "founder"], "kinds": ["about"], "titleIncludes": ["acme"] }
     ]
@@ -307,6 +315,10 @@ The grounding rules of the system prompt are fixed: answer only from `SOURCES`, 
 ## Retrieval, citations, and quantization upgrades
 
 - **Pluggable `Retriever` interface:** zero-dependency BM25 (`createBm25Retriever`) remains the default, and any custom `Retriever` (such as an Orama hybrid or vector store adapter) can be passed to `prepareTurn`, `runLocalAnswer`, `useLocalQa`, or `local-rag-bridge prepare --retriever <module.mjs>` while keeping browser/trainer prompt parity.
+- **Async `Retriever` contract:** `retrieve` may return a `RetrievalResult` or a `Promise<RetrievalResult>`, so adapters backed by neural embeddings or async search engines plug in directly. `prepareTurn`, `prepareLocalTurn`, `prepareCommand` and `runBridge` now return promises and must be awaited.
+- **Prefix and typo fallback:** when exact BM25 matching and shortcuts return no chunk, the built-in retriever retries once with prefix expansion (minimum 4 characters) and bounded typo correction (1 edit for tokens of 4-7 characters, 2 edits from 8 characters). Approximate tokens score at a reduced weight, and the fallback answers only when every informative query token resolves to corpus vocabulary, so a typo or prefix mixed with junk tokens still abstains. Tune or disable it under `retriever.fallback`.
+- **Corpus index cache:** BM25 tokenizes each corpus array once per locale and the hybrid retriever caches static chunk embeddings, keyed by corpus array identity.
+- **Custom retriever in trainer evaluation:** `local-rag-ft` forwards a custom retriever module to `local-rag-bridge prepare --retriever`, chosen from the `--retriever <module.mjs>` flag, the `LOCAL_RAG_RETRIEVER` environment variable, or `trainer.bridge.retriever` in `rag-chat.config.json` (relative to the config file).
 - **Static-embedding hybrid retrieval:** `createHybridRetriever` fuses BM25 with lightweight static token embeddings (`parseStaticEmbeddings`, `embedText`, `cosineSimilarity`) using RRF or weighted fusion, plus `minCosineScore` / `minHybridScore` thresholds so out-of-domain queries abstain before calling the LLM. Pass `--embeddings <static-embeddings.json>` (or set `retriever.hybrid.embeddingsPath`) to keep `local-rag-bridge` and Python evaluation in sync.
 - **Passage citations and structured abstention:** set `prompt.citationStyle` to `"passage"` or `"both"` to emit `passageId` indices (`[1]`, `[2]`) in `SOURCES`, validate/strip out-of-range numeric citations via `filterUngroundedCitations`, generate matching extractive training targets, and check abstention consistently via `isStructuredAbstention`.
 - **Automatic quantization selection:** set `dtype: "auto"` (and optional `variants: { q4, q4f16 }`) in `small-model.json` or `WorkerModel`. `probeLocalBackend` and `selectQuantization` pick `q4f16` on desktop WebGPU with `shader-f16` and fall back to lighter `q4` on WASM, mobile, or low-memory devices while still honoring explicit overrides.
