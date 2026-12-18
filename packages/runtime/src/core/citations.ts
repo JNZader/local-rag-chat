@@ -1,3 +1,4 @@
+import { splitCodeSegments, stripCodeSegments } from './code-segments.js';
 import { refusalText, sentinels } from './config.js';
 import { DEFAULT_STOPWORDS } from './defaults.js';
 import type { ChatConfig, QaChunk } from './types.js';
@@ -26,7 +27,6 @@ export interface CitationGroundingReport {
   groundingRate: number;
 }
 
-const CODE_TOKEN = /(?:```[\s\S]*?```|~~~[\s\S]*?~~~|(`+)(?!`)[\s\S]*?\1(?!`))/g;
 const PASSAGE_CITE = /\[(\d+)\](?!\()/g;
 const MD_LINK = /\[([^\]]+)\]\([^)]+\)/g;
 const NUMBER_RE = /\b\d[\d.,]*\b/g;
@@ -39,33 +39,12 @@ const GROUNDING_STOPWORDS = new Set([
   'pero', 'mas', 'muy', 'sin', 'esto', 'eso', 'esta', 'este', 'ese', 'esa',
 ]);
 
-function splitCodeSegments(text: string): Array<{ text: string; isCode: boolean }> {
-  const segments: Array<{ text: string; isCode: boolean }> = [];
-  let lastIndex = 0;
-  for (const match of text.matchAll(CODE_TOKEN)) {
-    const start = match.index ?? 0;
-    if (start > lastIndex) {
-      segments.push({ text: text.slice(lastIndex, start), isCode: false });
-    }
-    segments.push({ text: match[0], isCode: true });
-    lastIndex = start + match[0].length;
-  }
-  if (lastIndex < text.length) {
-    segments.push({ text: text.slice(lastIndex), isCode: false });
-  }
-  return segments;
-}
-
-function stripCode(text: string, replacement = ''): string {
-  return text.replace(CODE_TOKEN, replacement);
-}
-
 /**
  * Extracts numeric passage citations like [1] or [2] from an answer,
- * ignoring inline code spans and markdown links like [1](https://...).
+ * ignoring inline code spans, fenced blocks, and markdown links like [1](https://...).
  */
 export function extractPassageCitations(answer: string): number[] {
-  const withoutCode = stripCode(answer);
+  const withoutCode = stripCodeSegments(answer);
   const seen = new Set<number>();
   const cited: number[] = [];
   for (const match of withoutCode.matchAll(PASSAGE_CITE)) {
@@ -111,7 +90,7 @@ export function filterUngroundedCitations(answer: string, chunkCount: number): s
 }
 
 function groundingTokens(text: string): Set<string> {
-  const cleaned = stripCode(text, ' ')
+  const cleaned = stripCodeSegments(text, ' ')
     .replace(MD_LINK, '$1')
     .replace(PASSAGE_CITE, ' ')
     .toLowerCase()
@@ -126,10 +105,32 @@ function groundingTokens(text: string): Set<string> {
 }
 
 function groundingNumbers(text: string): string[] {
-  const cleaned = stripCode(text, ' ')
+  const cleaned = stripCodeSegments(text, ' ')
     .replace(MD_LINK, '$1')
     .replace(PASSAGE_CITE, ' ');
   return [...new Set(cleaned.match(NUMBER_RE) ?? [])];
+}
+
+function isCitationOnlySegment(segment: string): boolean {
+  if (extractPassageCitations(segment).length === 0) return false;
+  const remainder = segment.replace(PASSAGE_CITE, '');
+  return !/[\p{L}\p{N}]/u.test(remainder);
+}
+
+function splitSentencesForGrounding(text: string): string[] {
+  const raw = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const sentences: string[] = [];
+  for (const segment of raw) {
+    if (sentences.length > 0 && isCitationOnlySegment(segment)) {
+      sentences[sentences.length - 1] = `${sentences[sentences.length - 1]} ${segment}`;
+    } else {
+      sentences.push(segment);
+    }
+  }
+  return sentences;
 }
 
 /**
@@ -141,11 +142,8 @@ export function checkCitationGrounding(
   chunks: readonly Pick<QaChunk, 'title' | 'heading' | 'text'>[],
   minOverlap = 0.2
 ): CitationGroundingReport {
-  const withoutCode = stripCode(answer);
-  const sentences = withoutCode
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const withoutCode = stripCodeSegments(answer);
+  const sentences = splitSentencesForGrounding(withoutCode);
   const chunkCache = chunks.map((chunk) => {
     const blob = `${chunk.title} ${chunk.heading ?? ''} ${chunk.text}`;
     return { tokens: groundingTokens(blob), numbers: new Set(groundingNumbers(blob)) };

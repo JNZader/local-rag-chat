@@ -59,6 +59,8 @@ export interface RetrieverBoosters {
  * informative query token resolves to corpus vocabulary.
  */
 export interface RetrieverFallbackConfig {
+  /** Master switch for fallback matching (defaults to true). */
+  enabled?: boolean;
   /** Correct misspelled tokens within a bounded edit distance. Default true. */
   typoTolerance?: boolean;
   /** Expand tokens of at least `minPrefixLength` characters to indexed terms they prefix. Default true. */

@@ -61,6 +61,10 @@ export interface ResolvedModel {
   /** Preferred dtype, or 'auto' to defer to device capability probing. */
   dtype: LocalDtypePreference;
   source: 'manifest' | 'fallback';
+  /** Per-quantization metadata from the manifest, when present. */
+  variants?: Partial<Record<LocalDtype, SmallModelVariant>>;
+  /** Optional variant-specific download size label when resolved against a probe. */
+  downloadLabel?: string;
 }
 
 export interface ResolveOptions {
@@ -112,7 +116,16 @@ export function resolveSmallModel(
       revision: variant?.revision ?? manifest.revision,
       dtype: picked,
       source: 'manifest',
+      ...(variant?.downloadLabel ? { downloadLabel: variant.downloadLabel } : {}),
     };
   }
-  return { id: manifest.id, revision: manifest.revision, dtype: manifest.dtype, source: 'manifest' };
+  const directVariant = manifest.dtype !== 'auto' ? manifest.variants?.[manifest.dtype] : undefined;
+  return {
+    id: manifest.id,
+    revision: directVariant?.revision ?? manifest.revision,
+    dtype: manifest.dtype,
+    source: 'manifest',
+    ...(manifest.variants ? { variants: manifest.variants } : {}),
+    ...(directVariant?.downloadLabel ? { downloadLabel: directVariant.downloadLabel } : {}),
+  };
 }

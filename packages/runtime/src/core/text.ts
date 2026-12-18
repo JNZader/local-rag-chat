@@ -23,7 +23,7 @@ export function stemPlural(token: string): string {
 export function normalizeWord(word: string): string {
   return stemPlural(
     normalize(word)
-      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim()
   );
 }
@@ -67,7 +67,7 @@ export function createTokenizer(options: TokenizerOptions = {}): Tokenizer {
   const greetingPhrases: string[][] = [];
   for (const entry of options.greetingWords ?? []) {
     const parts = normalize(entry)
-      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .split(' ')
       .filter((part) => part.length > 0);
     if (parts.length === 1) greetingWords.add(parts[0]!);
@@ -79,7 +79,7 @@ export function createTokenizer(options: TokenizerOptions = {}): Tokenizer {
 
   function tokenize(value: string): string[] {
     return normalize(value)
-      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .split(' ')
       .filter((token) => token.length >= minLength && !stopwords.has(token))
       .map(stemPlural);
@@ -100,7 +100,7 @@ export function createTokenizer(options: TokenizerOptions = {}): Tokenizer {
 
   function isGreeting(query: string): boolean {
     const tokens = normalize(query)
-      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .split(' ')
       .filter((token) => token.length > 0);
     if (tokens.length === 0) return false;
@@ -143,11 +143,11 @@ export function createTokenizer(options: TokenizerOptions = {}): Tokenizer {
 function flatten(value: string[] | Record<string, string[]> | undefined, locales: string[]): string[] {
   if (!value) return [];
   if (Array.isArray(value)) return value;
-  return locales.flatMap((locale) => value[locale] ?? []);
+  return locales.flatMap((locale) => (Object.hasOwn(value, locale) ? (value[locale] ?? []) : []));
 }
 
 function defaultsFor(table: Record<string, readonly string[]>, locales: string[]): string[] {
-  return locales.flatMap((locale) => [...(table[locale] ?? [])]);
+  return locales.flatMap((locale) => (Object.hasOwn(table, locale) ? [...(table[locale] ?? [])] : []));
 }
 
 /**

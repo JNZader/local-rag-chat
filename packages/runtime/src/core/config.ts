@@ -95,6 +95,12 @@ export function parseChatConfig(value: unknown): ChatConfig {
       if (hybrid.enabled !== undefined && typeof hybrid.enabled !== 'boolean') {
         throw new ConfigError('retriever.hybrid.enabled must be a boolean');
       }
+      if (
+        hybrid.embeddingsPath !== undefined &&
+        (typeof hybrid.embeddingsPath !== 'string' || hybrid.embeddingsPath.trim().length === 0)
+      ) {
+        throw new ConfigError('retriever.hybrid.embeddingsPath must be a non-empty string');
+      }
       for (const key of [
         'bm25Weight',
         'semanticWeight',
@@ -158,7 +164,10 @@ export function parseChatConfig(value: unknown): ChatConfig {
 
 export function refusalText(config: ChatConfig, locale: string): string {
   const table = config.prompt?.refusal ?? {};
-  return table[locale] ?? table[config.locales.default] ?? DEFAULT_REFUSAL;
+  if (Object.hasOwn(table, locale) && table[locale] !== undefined) return table[locale];
+  const fallback = config.locales.default;
+  if (Object.hasOwn(table, fallback) && table[fallback] !== undefined) return table[fallback];
+  return DEFAULT_REFUSAL;
 }
 
 export function sentinels(config: ChatConfig) {

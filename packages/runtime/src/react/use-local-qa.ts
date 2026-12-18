@@ -84,8 +84,12 @@ export function useLocalQa(config: UseLocalQaConfig) {
   const loadEngine = useCallback(async (gen: number, device: LocalDevice, dtype: LocalDtype) => {
     const current = configRef.current;
     try {
+      const variantRevision = current.model.variants?.[dtype]?.revision;
+      const effectiveModel = variantRevision
+        ? { ...current.model, revision: variantRevision }
+        : current.model;
       const options: EngineOptions = {
-        model: current.model,
+        model: effectiveModel,
         generation: current.chat.browser?.generation,
         wasmPaths: current.wasmPaths ?? current.chat.browser?.wasmPaths,
         createWorker: current.createWorker,
@@ -130,6 +134,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
   const toggle = useCallback(() => {
     if (isLocalSwitchOn(sessionRef.current)) {
       disposeEngine();
+      setPending(false);
       dispatch({ type: 'toggle-off' });
       return;
     }
@@ -150,15 +155,23 @@ export function useLocalQa(config: UseLocalQaConfig) {
           dispatch({ type: 'probe-unsupported' });
           return;
         }
-        const effectiveDtype = selectQuantization(capability, { requested: current.model.dtype });
+        const availableVariants = current.model.variants
+          ? (Object.keys(current.model.variants) as LocalDtype[])
+          : undefined;
+        const effectiveDtype = selectQuantization(capability, {
+          requested: current.model.dtype,
+          availableVariants,
+        });
         const downloadLabels = {
           ...DEFAULT_DOWNLOAD_LABELS,
           ...current.chat.browser?.downloadLabels,
         };
+        const variantLabel = current.model.variants?.[effectiveDtype]?.downloadLabel;
         const downloadLabel =
-          effectiveDtype === capability.dtype
+          variantLabel ??
+          (effectiveDtype === capability.dtype
             ? capability.downloadLabel
-            : downloadLabels[effectiveDtype];
+            : downloadLabels[effectiveDtype]);
         const cached = await (current.isCached
           ? current.isCached(effectiveDtype)
           : isModelCached(current.model.id, effectiveDtype, current.chat.browser?.cacheName));
@@ -190,6 +203,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
 
   const cancel = useCallback(() => {
     disposeEngine();
+    setPending(false);
     dispatch({ type: 'toggle-off' });
   }, [disposeEngine]);
 
@@ -203,6 +217,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
         return 'fallback';
       }
 
+      const gen = runRef.current;
       askingRef.current = true;
       const current = configRef.current;
       const userId = crypto.randomUUID();
@@ -226,6 +241,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
           path: context.path,
           retriever: current.retriever,
           onToken: (text) => {
+            if (gen !== runRef.current) return;
             setTurns((previous) =>
               previous.map((turn) =>
                 turn.id === assistantId ? { ...turn, text: turn.text + text } : turn
@@ -233,6 +249,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
             );
           },
         });
+        if (gen !== runRef.current) return 'handled';
         setTurns((previous) =>
           previous.map((turn) =>
             turn.id === assistantId ? { ...turn, text: result.text, sources: result.sources } : turn
@@ -240,6 +257,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
         );
         return 'handled';
       } catch (error) {
+        if (gen !== runRef.current) return 'fallback';
         setTurns((previous) =>
           previous.filter((turn) => turn.id !== userId && turn.id !== assistantId)
         );
@@ -249,8 +267,10 @@ export function useLocalQa(config: UseLocalQaConfig) {
         }
         return 'fallback';
       } finally {
-        askingRef.current = false;
-        setPending(false);
+        if (gen === runRef.current) {
+          askingRef.current = false;
+          setPending(false);
+        }
       }
     },
     [disposeEngine]

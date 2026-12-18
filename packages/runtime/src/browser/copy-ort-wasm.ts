@@ -23,7 +23,7 @@ export function copyOrtWasm(options: CopyOrtOptions | string = {}): string[] {
   const root = resolved.root ?? process.cwd();
   const require = createRequire(path.join(root, 'package.json'));
   const distDir = path.dirname(require.resolve('onnxruntime-web/webgpu'));
-  const target = path.join(root, resolved.outDir ?? path.join('public', 'ort'));
+  const target = path.resolve(root, resolved.outDir ?? path.join('public', 'ort'));
   mkdirSync(target, { recursive: true });
 
   const written: string[] = [];

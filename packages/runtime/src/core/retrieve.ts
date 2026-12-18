@@ -43,7 +43,7 @@ export interface Bm25Retriever extends Retriever {
 }
 
 export const FOLLOW_UP_MARKERS = new Set([
-  'eso', 'esto', 'ese', 'esa', 'esos', 'esas', 'ellos', 'ellas', 'aquello', 'mismo', 'misma',
+  'eso', 'esto', 'ese', 'esa', 'esos', 'esas', 'estos', 'estas', 'ellos', 'ellas', 'aquello', 'mismo', 'misma',
   'it', 'its', 'that', 'this', 'they', 'them', 'those', 'these',
 ]);
 const FOLLOW_UP_STARTERS = new Set(['y', 'and', 'pero', 'but']);
@@ -59,6 +59,21 @@ export const GENERIC_FOLLOW_UP_TOKENS = new Set([
   'contame', 'cuentame', 'ejemplo', 'ejemplos', 'usa', 'usan', 'usar', 'sirve',
   'sirven', 'hace', 'hacen', 'ayuda',
 ]);
+
+const STEMMED_FOLLOW_UP_MARKERS = new Set([...FOLLOW_UP_MARKERS].map(normalizeWord));
+const STEMMED_GENERIC_FOLLOW_UP_TOKENS = new Set([...GENERIC_FOLLOW_UP_TOKENS].map(normalizeWord));
+
+export function isFollowUpFillerToken(token: string): boolean {
+  const stemmed = normalizeWord(token);
+  return (
+    FOLLOW_UP_MARKERS.has(token) ||
+    STEMMED_FOLLOW_UP_MARKERS.has(token) ||
+    STEMMED_FOLLOW_UP_MARKERS.has(stemmed) ||
+    GENERIC_FOLLOW_UP_TOKENS.has(token) ||
+    STEMMED_GENERIC_FOLLOW_UP_TOKENS.has(token) ||
+    STEMMED_GENERIC_FOLLOW_UP_TOKENS.has(stemmed)
+  );
+}
 
 function rawNormalizedWords(text: string): string[] {
   return text
@@ -279,8 +294,11 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
   const kindBoosts = settings.boosters?.kinds ?? {};
   const slugBoosts = settings.boosters?.slugs ?? {};
   const fallbackSettings = settings.fallback ?? {};
-  const typoEnabled = fallbackSettings.typoTolerance ?? DEFAULT_RETRIEVER.fallback.typoTolerance;
-  const prefixEnabled = fallbackSettings.prefixMatching ?? DEFAULT_RETRIEVER.fallback.prefixMatching;
+  const fallbackEnabled = fallbackSettings.enabled !== false;
+  const typoEnabled =
+    fallbackEnabled && (fallbackSettings.typoTolerance ?? DEFAULT_RETRIEVER.fallback.typoTolerance);
+  const prefixEnabled =
+    fallbackEnabled && (fallbackSettings.prefixMatching ?? DEFAULT_RETRIEVER.fallback.prefixMatching);
   const typoWeight = fallbackSettings.typoWeight ?? DEFAULT_RETRIEVER.fallback.typoWeight;
   const prefixWeight = fallbackSettings.prefixWeight ?? DEFAULT_RETRIEVER.fallback.prefixWeight;
   const minPrefixLength = fallbackSettings.minPrefixLength ?? DEFAULT_RETRIEVER.fallback.minPrefixLength;
@@ -511,9 +529,7 @@ export function createBm25Retriever(config: ChatConfig): Bm25Retriever {
         )
       : [];
     const requiredCurrentTokens = followUp
-      ? coreTokens.filter(
-          (token) => !GENERIC_FOLLOW_UP_TOKENS.has(token) && !FOLLOW_UP_MARKERS.has(token)
-        )
+      ? coreTokens.filter((token) => !isFollowUpFillerToken(token))
       : [];
     const qualifyingTokens =
       followUp && priorTokens.length > 0

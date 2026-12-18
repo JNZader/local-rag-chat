@@ -37,6 +37,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const FALLBACK_KEYS = new Set([
+  'enabled',
   'typoTolerance',
   'prefixMatching',
   'typoWeight',
@@ -47,6 +48,7 @@ const FALLBACK_KEYS = new Set([
 
 const HYBRID_KEYS = new Set([
   'enabled',
+  'embeddingsPath',
   'fusion',
   'bm25Weight',
   'semanticWeight',
@@ -290,18 +292,6 @@ export async function loadCustomRetriever(modulePath: string, config: ChatConfig
   return candidate;
 }
 
-function resolveEmbeddingsPath(
-  rest: readonly string[],
-  configPath: string,
-  config: ChatConfig
-): string | null {
-  const embeddingsFlag = flag(rest, '--embeddings');
-  const configEmbeddings = config.retriever?.hybrid?.embeddingsPath;
-  return (
-    embeddingsFlag ?? (configEmbeddings ? resolve(dirname(configPath), configEmbeddings) : null)
-  );
-}
-
 /**
  * Entry point: argv and the stdin text in, stdout/stderr text and exit code out.
  * Async because retrievers may resolve asynchronously. Custom retriever modules
@@ -336,27 +326,34 @@ export async function runBridge(
     if (!corpusPath) throw new BridgeError('prepare needs --corpus');
     const corpus = readCorpus(readJsonFile(corpusPath, 'corpus'));
 
-    const resolvedEmbeddingsPath =
-      !options.retriever && !options.retrieverFactory
-        ? resolveEmbeddingsPath(rest, configPath, config)
-        : null;
-    let embeddingsModel: StaticEmbeddingModel | null = null;
-    let embeddingsLoaded = false;
-    const getEmbeddingsModel = (): StaticEmbeddingModel | null => {
-      if (!embeddingsLoaded) {
-        embeddingsLoaded = true;
-        if (resolvedEmbeddingsPath) {
-          embeddingsModel = parseStaticEmbeddings(readJsonFile(resolvedEmbeddingsPath, 'embeddings'));
-        }
+    const embeddingsFlag = flag(rest, '--embeddings');
+    const baseConfigEmbeddings = config.retriever?.hybrid?.embeddingsPath;
+    const embeddingsModelCache = new Map<string, StaticEmbeddingModel>();
+    const resolveEffectiveEmbeddingsPath = (effectiveConfig: ChatConfig): string | null => {
+      const effectivePath = effectiveConfig.retriever?.hybrid?.embeddingsPath;
+      if (effectivePath !== undefined && effectivePath !== baseConfigEmbeddings) {
+        return resolve(dirname(configPath), effectivePath);
       }
-      return embeddingsModel;
+      if (embeddingsFlag) return embeddingsFlag;
+      return effectivePath ? resolve(dirname(configPath), effectivePath) : null;
+    };
+    const getEmbeddingsModel = (resolvedPath: string | null): StaticEmbeddingModel | null => {
+      if (!resolvedPath) return null;
+      let cached = embeddingsModelCache.get(resolvedPath);
+      if (!cached) {
+        cached = parseStaticEmbeddings(readJsonFile(resolvedPath, 'embeddings'));
+        embeddingsModelCache.set(resolvedPath, cached);
+      }
+      return cached;
     };
     const chunkEmbeddingCache = new Map<string, Map<string, Float32Array>>();
     const chunkEmbeddingsFor = (
+      resolvedPath: string,
       effectiveConfig: ChatConfig,
       model: StaticEmbeddingModel
     ): Map<string, Float32Array> => {
       const key = JSON.stringify({
+        resolvedPath,
         stopwords: effectiveConfig.retriever?.stopwords ?? null,
         replaceDefaultStopwords: effectiveConfig.retriever?.replaceDefaultStopwords ?? false,
         minTokenLength: effectiveConfig.retriever?.minTokenLength ?? null,
@@ -381,13 +378,14 @@ export async function runBridge(
       if (options.retriever) return options.retriever;
       const hybridEnabled = effectiveConfig.retriever?.hybrid?.enabled;
       if (hybridEnabled === false) return undefined;
-      const model = getEmbeddingsModel();
+      const resolvedPath = resolveEffectiveEmbeddingsPath(effectiveConfig);
+      const model = getEmbeddingsModel(resolvedPath);
       if (hybridEnabled === true && !model) {
         throw new BridgeError('hybrid retriever enabled but no embeddingsPath was configured');
       }
-      if (model) {
+      if (model && resolvedPath) {
         return createHybridRetriever(effectiveConfig, model, {
-          chunkEmbeddings: chunkEmbeddingsFor(effectiveConfig, model),
+          chunkEmbeddings: chunkEmbeddingsFor(resolvedPath, effectiveConfig, model),
         });
       }
       return undefined;

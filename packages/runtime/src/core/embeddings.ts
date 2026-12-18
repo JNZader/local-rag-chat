@@ -2,8 +2,7 @@ import { DEFAULT_RETRIEVER } from './defaults.js';
 import {
   CorpusIndexCache,
   createBm25Retriever,
-  FOLLOW_UP_MARKERS,
-  GENERIC_FOLLOW_UP_TOKENS,
+  isFollowUpFillerToken,
   isShortFollowUp,
   selectWithSlugCap,
   type Bm25Retriever,
@@ -143,16 +142,21 @@ function rawTokens(text: string, tokenizer?: Tokenizer): string[] {
  * matching token vectors from `model.vectors`. Returns `null` when no token
  * appears in the static vocabulary.
  */
-export function embedText(
-  text: string,
-  model: StaticEmbeddingModel,
-  tokenizer?: Tokenizer
+function embedTokenList(
+  tokens: readonly string[],
+  model: StaticEmbeddingModel
 ): Float32Array | null {
-  const tokens = rawTokens(text, tokenizer);
   if (tokens.length === 0) return null;
+  const unique = new Set<string>();
+  for (const token of tokens) {
+    if (!token) continue;
+    unique.add(token);
+    const norm = normalizeWord(token);
+    if (norm) unique.add(norm);
+  }
   const sum = new Float32Array(model.dim);
   let matched = 0;
-  for (const token of tokens) {
+  for (const token of unique) {
     const vec = Object.hasOwn(model.vectors, token) ? model.vectors[token] : undefined;
     if (!vec || vec.length !== model.dim) continue;
     for (let i = 0; i < model.dim; i += 1) {
@@ -165,6 +169,14 @@ export function embedText(
     sum[i] = (sum[i] ?? 0) / matched;
   }
   return l2Normalize(sum);
+}
+
+export function embedText(
+  text: string,
+  model: StaticEmbeddingModel,
+  tokenizer?: Tokenizer
+): Float32Array | null {
+  return embedTokenList(rawTokens(text, tokenizer), model);
 }
 
 /** Precomputes normalized chunk embeddings (using `model.chunkVectors` when present). */
@@ -251,9 +263,7 @@ export function createHybridRetriever(
     }
 
     const topicTokens = followUp
-      ? coreTokens.filter(
-          (token) => !GENERIC_FOLLOW_UP_TOKENS.has(token) && !FOLLOW_UP_MARKERS.has(token)
-        )
+      ? coreTokens.filter((token) => !isFollowUpFillerToken(token))
       : [];
     const semanticQuery =
       followUp && retrievalOptions?.priorQuery
@@ -261,7 +271,7 @@ export function createHybridRetriever(
         : query;
     const queryVec = embedText(semanticQuery, embeddings, activeTokenizer);
     const currentTopicVec =
-      topicTokens.length > 0 ? embedText(query, embeddings, activeTokenizer) : null;
+      topicTokens.length > 0 ? embedTokenList(topicTokens, embeddings) : null;
     const chunkVectors =
       cachedVectors ??
       vectorCache.get(chunks, locale, () => buildChunkEmbeddings(scoped, embeddings, activeTokenizer));

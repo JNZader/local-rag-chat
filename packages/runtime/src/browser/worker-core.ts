@@ -85,20 +85,22 @@ export function createWorkerController(
       streamed += text;
       post({ type: 'token', ...(requestId !== undefined ? { requestId } : {}), text });
     });
+    const doSample = params.temperature > 0;
+    const generateOptions: Record<string, unknown> = {
+      max_new_tokens: params.maxNewTokens,
+      do_sample: doSample,
+      top_k: params.topK,
+      repetition_penalty: params.repetitionPenalty,
+      tokenizer_encode_kwargs: { enable_thinking: params.enableThinking },
+      streamer,
+    };
+    if (doSample) generateOptions.temperature = params.temperature;
     const output = await active(
       [
         { role: 'system', content: system },
         { role: 'user', content: question },
       ],
-      {
-        max_new_tokens: params.maxNewTokens,
-        do_sample: true,
-        temperature: params.temperature,
-        top_k: params.topK,
-        repetition_penalty: params.repetitionPenalty,
-        tokenizer_encode_kwargs: { enable_thinking: params.enableThinking },
-        streamer,
-      }
+      generateOptions
     );
     const text = extractAssistantText(output) || streamed.trim();
     if (!text) throw new Error('empty local answer');
