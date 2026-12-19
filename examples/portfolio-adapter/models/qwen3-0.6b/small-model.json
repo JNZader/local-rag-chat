@@ -1,0 +1,8 @@
+{
+  "id": "JNZader/portfolio-chat-qwen3-0.6b-ONNX",
+  "revision": "main",
+  "dtype": "q4f16",
+  "baseModel": "Qwen/Qwen3-0.6B",
+  "exportBackend": "optimum",
+  "publishedAt": null
+}

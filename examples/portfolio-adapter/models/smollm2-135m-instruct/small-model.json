@@ -1,0 +1,8 @@
+{
+  "id": "JNZader/portfolio-chat-smollm2-135m-instruct-ONNX",
+  "revision": "main",
+  "dtype": "q4f16",
+  "baseModel": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "exportBackend": "optimum",
+  "publishedAt": null
+}

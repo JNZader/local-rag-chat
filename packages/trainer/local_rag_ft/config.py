@@ -48,7 +48,7 @@ DEFAULT_GATE = {
     "requireRefusals": True,
     "minCitationGroundingRate": None,
 }
-DEFAULT_GENERATION = {"maxNewTokens": 320, "repetitionPenalty": 1.1}
+DEFAULT_GENERATION = {"maxNewTokens": 320, "repetitionPenalty": 1.1, "enableThinking": False}
 
 TRAIN_FILE = "train.jsonl"
 HELDOUT_FILE = "heldout.jsonl"
@@ -210,7 +210,12 @@ class Project:
             }
         )
         merged.update(self.trainer.get("evalGeneration") or {})
+        merged["enableThinking"] = bool(merged.get("enableThinking", False))
         return merged
+
+    @property
+    def fold_system_into_user(self) -> bool:
+        return bool(self.trainer.get("foldSystemIntoUser"))
 
     @property
     def export_settings(self) -> dict[str, Any]:

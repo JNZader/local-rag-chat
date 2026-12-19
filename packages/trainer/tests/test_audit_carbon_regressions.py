@@ -253,6 +253,7 @@ def test_low4_and_low10_workflow_and_readme_hygiene():
     assert wf.index("gh pr list") < wf.index("git push")
     assert "--force-with-lease" in wf
     assert 'node "%s/packages/runtime/dist/cli/bridge.js"' in wf
+    assert "train publish export optimum" in wf
 
 
 def test_low9_train_lora_cleans_up_eval_tmp_in_finally(tmp_path, monkeypatch, project):
@@ -288,14 +289,14 @@ def test_low9_train_lora_cleans_up_eval_tmp_in_finally(tmp_path, monkeypatch, pr
     monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
     monkeypatch.setitem(sys.modules, "unsloth", None)
     monkeypatch.setattr(tl, "read_rows", lambda p: [{"messages": []}])
-    monkeypatch.setattr(tl, "fit_rows", lambda rows, tok, max_len: rows)
+    monkeypatch.setattr(tl, "fit_rows", lambda rows, tok, max_len, **kwargs: rows)
     monkeypatch.setattr(tl, "_train_trl", lambda proj, kept, tgt: None)
     monkeypatch.setattr(tl, "_merge_adapter_checkpoint", lambda base, src, dst: dst.mkdir(parents=True, exist_ok=True))
 
     import local_rag_ft.checkpoints as ckpt_mod
     import local_rag_ft.evaluate as eval_mod
 
-    monkeypatch.setattr(eval_mod, "hf_generator", lambda p, g: (lambda s, q: "ok"))
+    monkeypatch.setattr(eval_mod, "hf_generator", lambda p, g, **kwargs: (lambda s, q: "ok"))
     monkeypatch.setattr(eval_mod, "run_eval", lambda proj, generate: {"fixed": {"useful": 1, "total": 1, "invented": 0, "refusalsBroken": False, "items": []}})
 
     def fake_select(ckpts_dir, eval_fn, out_path):

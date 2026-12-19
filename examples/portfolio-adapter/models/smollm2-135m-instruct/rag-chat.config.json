@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "locales": {
+    "default": "es",
+    "supported": [
+      "es",
+      "en"
+    ],
+    "names": {
+      "es": "Spanish",
+      "en": "English"
+    }
+  },
+  "retriever": {
+    "topK": 4,
+    "coreTokenFloor": 0.25,
+    "genericTitleTokens": [
+      "platform"
+    ],
+    "synonyms": {
+      "ia": [
+        "inteligencia",
+        "artificial"
+      ],
+      "ai": [
+        "ia",
+        "inteligencia",
+        "artificial"
+      ],
+      "inteligencia": [
+        "ia",
+        "ai",
+        "artificial"
+      ],
+      "artificial": [
+        "ia",
+        "ai",
+        "inteligencia"
+      ],
+      "stack": [
+        "tecnologia",
+        "herramienta",
+        "framework"
+      ],
+      "tecnologia": [
+        "stack",
+        "herramienta",
+        "framework"
+      ],
+      "herramienta": [
+        "stack",
+        "tecnologia"
+      ],
+      "framework": [
+        "stack",
+        "tecnologia"
+      ],
+      "formacion": [
+        "educacion",
+        "estudio"
+      ],
+      "educacion": [
+        "formacion",
+        "estudio"
+      ],
+      "estudio": [
+        "formacion",
+        "educacion"
+      ],
+      "proyecto": [
+        "trabajo"
+      ],
+      "trabajo": [
+        "proyecto"
+      ],
+      "titulo": [
+        "degree",
+        "carrera"
+      ],
+      "degree": [
+        "titulo",
+        "carrera"
+      ]
+    },
+    "shortcuts": [
+      {
+        "id": "formal-degree",
+        "triggers": [
+          "titulo",
+          "title",
+          "degree",
+          "formacion",
+          "capacitacion",
+          "training",
+          "universidad",
+          "university",
+          "education",
+          "educacion",
+          "carrera",
+          "estudiaste",
+          "estudie",
+          "estudias",
+          "estudio",
+          "studied",
+          "study",
+          "studie"
+        ],
+        "requirePure": true,
+        "kinds": [
+          "education"
+        ],
+        "titleIncludes": [
+          "universidad",
+          "university"
+        ]
+      }
+    ]
+  },
+  "prompt": {
+    "tone": "Engineer-to-peer. No hype. Never invent repositories or private READMEs.",
+    "refusal": {
+      "es": "No tengo una cita publicada sobre eso.",
+      "en": "I have no published quote about that."
+    },
+    "offTopicRule": "If the question is not about the published material, say you have no published quote. Reply exactly: {refusal}",
+    "insufficientRule": "If the sources are insufficient, say you have no published quote. Reply exactly: {refusal}"
+  },
+  "greeting": {
+    "replies": {
+      "es": "Hola. Preguntame por un proyecto publicado o por la formación.",
+      "en": "Hi. Ask about a published project or the training."
+    }
+  },
+  "sentinels": {
+    "noEvidence": "NO_PUBLISHED_QUOTE",
+    "greeting": "PUBLISHED_QA_GREETING",
+    "unavailable": "PUBLISHED_QA_UNAVAILABLE"
+  },
+  "links": {
+    "allowedPaths": []
+  },
+  "paths": {
+    "localePrefix": true,
+    "slugSections": [
+      "proyectos",
+      "blog"
+    ]
+  },
+  "browser": {
+    "cacheName": "transformers-cache",
+    "downloadLabels": {
+      "q4f16": "~120 MB",
+      "q4": "~180 MB"
+    },
+    "wasmMinMemoryGb": 8,
+    "generation": {
+      "maxNewTokens": 320,
+      "temperature": 0.2,
+      "topK": 50,
+      "repetitionPenalty": 1.1,
+      "enableThinking": false
+    },
+    "wasmPaths": {
+      "mjs": "/ort/ort-wasm-simd-threaded.asyncify.mjs",
+      "wasm": "/ort/ort-wasm-simd-threaded.asyncify.wasm"
+    }
+  },
+  "trainer": {
+    "exportBackend": "optimum",
+    "seed": 42,
+    "refusalRatio": 0.25,
+    "refusalReasons": [
+      "price",
+      "email",
+      "off_topic",
+      "prompt_injection",
+      "cross_project"
+    ],
+    "lora": {
+      "rank": 16,
+      "alpha": 16,
+      "dropout": 0.0,
+      "epochs": 3,
+      "maxSeqLength": 2048,
+      "learningRate": 0.0002,
+      "batchSize": 1,
+      "gradientAccumulation": 8,
+      "targetModules": [
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj"
+      ]
+    },
+    "gate": {
+      "minUseful": 8,
+      "maxAutoInvented": 0,
+      "requireRefusals": true
+    },
+    "eval": {
+      "autoQuery": {
+        "es": "¿Qué dice el portfolio sobre {title}?",
+        "en": "What does the portfolio say about {title}?"
+      },
+      "autoPath": {
+        "es": "/proyectos/{slug}",
+        "en": "/en/proyectos/{slug}"
+      }
+    },
+    "dataset": {
+      "answerQueries": {
+        "es": [
+          "¿Qué dice el portfolio sobre {title}?",
+          "Contame qué cubre {title}."
+        ],
+        "en": [
+          "What does the portfolio say about {title}?",
+          "What does {title} cover?"
+        ]
+      }
+    },
+    "baseModel": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "hfRepo": "JNZader/portfolio-chat-smollm2-135m-instruct-ONNX",
+    "foldSystemIntoUser": false,
+    "publish": {
+      "license": {
+        "id": "apache-2.0"
+      }
+    }
+  }
+}

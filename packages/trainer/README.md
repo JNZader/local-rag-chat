@@ -13,10 +13,10 @@ Optional extras (torch is resolved from the `cu128` index configured in `pyproje
 | Extra | Adds | Used by |
 | --- | --- | --- |
 | `test` | pytest, onnx, numpy | unit tests |
-| `train` | torch, transformers, peft, trl, datasets, accelerate | `train`, `eval` |
+| `train` | torch, transformers 4.57.x, peft, trl, datasets, accelerate | `train`, `eval` |
 | `publish` | huggingface_hub | `gate` (previous report), `publish`, `pipeline` |
 | `export` | onnxruntime >= 1.30 | `export-onnx` (q4f16 conversion) |
-| `optimum` | optimum[onnxruntime], onnxruntime >= 1.30 | `export-onnx` with the `optimum` backend |
+| `optimum` | optimum[onnxruntime], optimum-onnx, onnxruntime >= 1.30 | `export-onnx` with the `optimum` backend |
 
 ## Commands
 

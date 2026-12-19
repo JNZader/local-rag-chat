@@ -19,7 +19,7 @@ test = [
 ]
 train = [
   "torch>=2.7",
-  "transformers>=4.46",
+  "transformers>=4.57,<4.58",
   "peft>=0.13",
   "trl>=0.12",
   "datasets>=3.0",
@@ -34,8 +34,10 @@ export = [
 ]
 optimum = [
   "onnx>=1.17",
-  "optimum[onnxruntime]>=1.23",
+  "optimum[onnxruntime]>=2.1",
+  "optimum-onnx[onnxruntime]>=0.1.0",
   "onnxruntime>=1.30",
+  "transformers>=4.57,<4.58",
 ]
 
 [tool.uv.sources]
