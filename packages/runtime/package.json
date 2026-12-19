@@ -4,6 +4,28 @@
   "description": "Retrieval, grounded prompt building and in-browser inference for small local RAG chat models",
   "license": "MIT",
   "author": "Javier Zader",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JNZader/local-rag-chat.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/JNZader/local-rag-chat/tree/main/packages/runtime",
+  "bugs": {
+    "url": "https://github.com/JNZader/local-rag-chat/issues"
+  },
+  "keywords": [
+    "rag",
+    "retrieval",
+    "bm25",
+    "local",
+    "browser",
+    "onnx",
+    "transformers.js",
+    "chat"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": ["./dist/browser/local-qa.worker.js"],
   "engines": {
@@ -44,13 +66,15 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "peerDependencies": {
     "@huggingface/transformers": ">=4.0.0",

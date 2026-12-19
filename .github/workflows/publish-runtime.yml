@@ -1,0 +1,61 @@
+name: Publish runtime
+
+# Publishes @local-rag-chat/runtime to npm. This workflow does not run on
+# pull requests or on pushes to main. Trigger it by pushing a tag such as
+# runtime-v0.1.0, or from the Actions UI with workflow_dispatch.
+#
+# Authentication (either path is enough):
+#   1. NPM_TOKEN — classic granular token with publish rights, stored as a
+#      repository secret. Used when the secret is present.
+#   2. OIDC trusted publishing — configure the npm package to trust this
+#      repository and workflow. Requires id-token: write. No long-lived
+#      token is needed when trusted publishing is set up.
+#
+# Provenance is always requested (`npm publish --provenance --access public`).
+
+on:
+  push:
+    tags:
+      - "runtime-v*"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: typecheck, test, build, publish
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/runtime
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: packages/runtime/package-lock.json
+          registry-url: "https://registry.npmjs.org"
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
