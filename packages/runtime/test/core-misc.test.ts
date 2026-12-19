@@ -60,6 +60,28 @@ describe('config', () => {
     expect(asLocale(config, 'de')).toBe('en');
     expect(generationConfig(config).maxNewTokens).toBe(320);
     expect(generationConfig({ ...config, browser: { generation: { temperature: 0 } } }).temperature).toBe(0);
+    expect(generationConfig(config).foldSystemIntoUser).toBe(false);
+    expect(generationConfig({ ...config, browser: { foldSystemIntoUser: true } }).foldSystemIntoUser).toBe(true);
+  });
+
+  it('rejects non-boolean fold and thinking flags', () => {
+    const base = { locales: { default: 'en', supported: ['en'] } };
+    expect(() => parseChatConfig({ ...base, browser: { foldSystemIntoUser: 'false' } })).toThrow(/foldSystemIntoUser/);
+    expect(() => parseChatConfig({ ...base, browser: { generation: { enableThinking: 'false' } } })).toThrow(/enableThinking/);
+  });
+
+  it('reads PicoLM foldSystemIntoUser from the portfolio preset', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { dirname, join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const preset = join(
+      dirname(fileURLToPath(import.meta.url)),
+      '..', '..', '..', 'examples', 'portfolio-adapter', 'models', 'picolm-v4-85m-instruct', 'rag-chat.config.json',
+    );
+    const parsed = parseChatConfig(JSON.parse(readFileSync(preset, 'utf8')));
+    expect(parsed.browser?.foldSystemIntoUser).toBe(true);
+    expect(generationConfig(parsed).foldSystemIntoUser).toBe(true);
+    expect((parsed.trainer as { foldSystemIntoUser?: boolean } | undefined)?.foldSystemIntoUser).toBe(true);
   });
 });
 

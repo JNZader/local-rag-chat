@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from local_rag_ft.bridge import Bridge
+from local_rag_ft.chat import apply_chat_template
 from local_rag_ft.config import Project
 from local_rag_ft.evaluate import Generate, hf_generator, run_eval
 from local_rag_ft.score import faithfulness_breakdown
@@ -149,7 +150,7 @@ def _is_onnx_dir(path: Path) -> bool:
     return file_name is not None
 
 
-def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
+def _model_generator(model_ref: str, generation: dict[str, Any], *, fold_system: bool = False) -> Generate:
     """Load either a local merged dir, HF causal LM, or ONNXRuntime optimum model."""
     path = Path(model_ref)
     is_onnx = _is_onnx_dir(path) or (not path.is_dir() and "onnx" in model_ref.lower())
@@ -172,24 +173,22 @@ def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
             if file_name:
                 onnx_kwargs["file_name"] = file_name
         model = ORTModelForCausalLM.from_pretrained(model_ref, **onnx_kwargs)
+        enable_thinking = bool(generation.get("enableThinking", False))
 
         def _gen_onnx(system: str, question: str) -> str:
             messages = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": question},
             ]
-            try:
-                encoded = tokenizer.apply_chat_template(
-                    messages,
-                    add_generation_prompt=True,
-                    return_tensors="pt",
-                    return_dict=True,
-                    enable_thinking=False,
-                )
-            except TypeError:
-                encoded = tokenizer.apply_chat_template(
-                    messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
-                )
+            encoded = apply_chat_template(
+                tokenizer,
+                messages,
+                add_generation_prompt=True,
+                return_tensors="pt",
+                return_dict=True,
+                enable_thinking=enable_thinking,
+                fold_system=fold_system,
+            )
             prompt_len = encoded["input_ids"].shape[-1]
             out = model.generate(
                 **encoded,
@@ -201,7 +200,7 @@ def _model_generator(model_ref: str, generation: dict[str, Any]) -> Generate:
             return tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True)
 
         return _gen_onnx
-    return hf_generator(path, generation)
+    return hf_generator(path, generation, fold_system=fold_system)
 
 
 def run_benchmark(
@@ -223,8 +222,9 @@ def run_benchmark(
     cand_dir = candidate_merged or project.merged_dir
     candidate_name = f"{project.hf_repo} (fine-tuned)"
 
-    base_gen = baseline_generate or _model_generator(baseline_ref, project.generation)
-    cand_gen = candidate_generate or _model_generator(str(cand_dir), project.generation)
+    fold_system = project.fold_system_into_user
+    base_gen = baseline_generate or _model_generator(baseline_ref, project.generation, fold_system=fold_system)
+    cand_gen = candidate_generate or _model_generator(str(cand_dir), project.generation, fold_system=fold_system)
 
     baseline_report = run_eval(project, generate=base_gen, bridge=bridge, previous=None)
     candidate_report = run_eval(project, generate=cand_gen, bridge=bridge, previous=None)

@@ -134,14 +134,64 @@ def patch_config(model_dir: Path) -> None:
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 
+Q4_EXTERNAL_DATA_NAME = "model_q4.onnx_data"
+
+
+def save_q4_with_external_data(model: Any, dest: Path) -> Path:
+    """Write q4 weights beside the graph as ``model_q4.onnx_data``.
+
+    ``ONNXModel.save_model_to_file(..., True)`` names the sidecar
+    ``<filename>.data`` (``model_q4.onnx.data``). Transformers.js 4.3.2 and
+    the runtime cache probe expect the underscore form used by q4f16.
+    """
+    import onnx
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    data_name = f"{dest.stem}.onnx_data"
+    for stale in (
+        dest,
+        dest.with_name(dest.name + ".data"),
+        dest.with_name(data_name),
+        dest.with_name(dest.name + "_data"),
+    ):
+        if stale.exists():
+            stale.unlink()
+    onnx.save_model(
+        model,
+        str(dest),
+        save_as_external_data=True,
+        all_tensors_to_one_file=True,
+        location=data_name,
+        size_threshold=0,
+    )
+    sidecar = dest.with_name(data_name)
+    if not sidecar.exists():
+        raise ExportError(f"q4 export did not write {sidecar}")
+    loaded = onnx.load(str(dest), load_external_data=False)
+    locations = {
+        entry.value
+        for tensor in list(loaded.graph.initializer)
+        for entry in tensor.external_data
+        if entry.key == "location"
+    }
+    if locations and locations != {data_name}:
+        raise ExportError(f"q4 graph external data location is {sorted(locations)}, expected {data_name}")
+    return sidecar
+
+
 def drop_intermediates(onnx_dir: Path) -> None:
     for name in (
         "model.onnx",
         "model.onnx_data",
+        "model.onnx.data",
         "model_fp16.onnx",
         "model_fp16.onnx_data",
+        "model_fp16.onnx.data",
+        "model_q4.onnx.data",
         "model_q4_intermediate.onnx",
         "model_q4_intermediate.onnx_data",
+        "model_q4_intermediate.onnx.data",
     ):
         path = onnx_dir / name
         if path.exists():
@@ -255,16 +305,16 @@ class OptimumBackend:
         import onnx
 
         try:
-            from onnxruntime.quantization.matmul_4bits_quantizer import MatMul4BitsQuantizer
+            from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
         except ImportError as exc:
-            raise ExportError("the optimum backend needs the 'optimum' extra (onnxruntime>=1.30)") from exc
+            raise ExportError(
+                "the optimum backend needs the 'optimum' extra "
+                "(onnxruntime>=1.30, onnx-ir, ml_dtypes)"
+            ) from exc
         model = onnx.load(str(source), load_external_data=True)
-        try:
-            quantizer = MatMul4BitsQuantizer(model, block_size=block_size, is_symmetric=True)
-        except TypeError:
-            quantizer = MatMul4BitsQuantizer(model, block_size=block_size)
+        quantizer = MatMulNBitsQuantizer(model, bits=4, block_size=block_size, is_symmetric=True)
         quantizer.process()
-        quantizer.model.save_model_to_file(str(dest), True)
+        save_q4_with_external_data(quantizer.model.model, dest)
 
     def export(self, request: ExportRequest) -> Path:
         if request.work.exists():

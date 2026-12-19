@@ -20,6 +20,8 @@ build/
 artifacts/
 artifacts-unused/
 vendor/
+examples/portfolio-adapter/corpus.json
+examples/portfolio-adapter/runs/
 *.onnx
 *.onnx_data
 *.safetensors

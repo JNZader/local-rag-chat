@@ -174,6 +174,19 @@ describe('createWorkerController', () => {
     expect(posted.at(-1)).toEqual({ type: 'done', text: 'final answer' });
   });
 
+  it('folds the system prompt into the user turn when configured', async () => {
+    const { lib, calls } = fakeLib();
+    const controller = createWorkerController(lib, () => {});
+    await controller.handle(loadMessage({
+      generation: {
+        maxNewTokens: 100, temperature: 0.1, topK: 7, repetitionPenalty: 1.3,
+        enableThinking: false, foldSystemIntoUser: true,
+      },
+    }));
+    await controller.handle({ type: 'generate', system: 'SYS', question: 'Q' });
+    expect(calls.messages).toEqual([{ role: 'user', content: 'SYS\n\nQ' }]);
+  });
+
   it('reports errors as messages: not loaded, empty answer, pipeline failure', async () => {
     const posted: WorkerToMain[] = [];
     const early = createWorkerController(fakeLib().lib, (m) => posted.push(m));

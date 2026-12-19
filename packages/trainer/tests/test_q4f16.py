@@ -35,6 +35,12 @@ def toy(conv: bool = True, attention: bool = False) -> onnx.ModelProto:
 def test_cache_names_follow_layer_types():
     assert cache_input_names(["conv", "full_attention"]) == ["past_conv.0", "past_key_values.1.key", "past_key_values.1.value"]
     assert cache_output_names(["conv", "full_attention"]) == ["present_conv.0", "present.1.key", "present.1.value"]
+    assert cache_input_names(["sliding_attention", "full_attention"]) == [
+        "past_key_values.0.key",
+        "past_key_values.0.value",
+        "past_key_values.1.key",
+        "past_key_values.1.value",
+    ]
     with pytest.raises(ContractError, match="unsupported"):
         cache_input_names(["mamba"])
 

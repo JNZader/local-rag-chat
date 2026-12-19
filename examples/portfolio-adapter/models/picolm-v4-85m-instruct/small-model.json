@@ -1,0 +1,8 @@
+{
+  "id": "JNZader/portfolio-chat-picolm-v4-85m-instruct-ONNX",
+  "revision": "main",
+  "dtype": "q4f16",
+  "baseModel": "aethertp/PicoLM-V4-85M-Instruct",
+  "exportBackend": "optimum",
+  "publishedAt": null
+}

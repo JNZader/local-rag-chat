@@ -207,7 +207,7 @@ jobs:
 | `gpu_lock_timeout_minutes` | `240` | How long to wait for the lock |
 | `runner_labels` | `["self-hosted","linux","gpu"]` | JSON array |
 | `workdir` | `artifacts` | |
-| `python_extras` | `train publish export` | Add `optimum` for that backend |
+| `python_extras` | `train publish export optimum` | Drop `optimum` only for the LFM exporter |
 | `toolkit_repository`, `toolkit_ref` | `JNZader/local-rag-chat`, `main` | Which copy of this toolkit to run |
 | `base_branch` | `main` | Target of the bump pull request |
 | `commit_author_name`, `commit_author_email` | `Javier Zader`, GitHub noreply address | Author of the bump commit |
@@ -350,7 +350,7 @@ This writes `benchmark-report.json` and `benchmark-report.md` under `--workdir` 
 packages/runtime/   @local-rag-chat/runtime (src/core, src/browser, src/react, src/cli, test)
 packages/trainer/   local-rag-ft (local_rag_ft, tests)
 examples/portfolio-adapter/
-.github/workflows/  ci.yml, retrain-reusable.yml
+.github/workflows/  ci.yml, retrain-reusable.yml, publish-runtime.yml
 ```
 
 ## License

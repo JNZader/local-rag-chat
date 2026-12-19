@@ -66,7 +66,7 @@ on:
       python_extras:
         description: Space-separated trainer extras to install.
         type: string
-        default: train publish export
+        default: train publish export optimum
       toolkit_repository:
         description: Repository that holds local-rag-chat.
         type: string

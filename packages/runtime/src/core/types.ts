@@ -182,6 +182,8 @@ export interface GenerationConfig {
   repetitionPenalty?: number;
   /** Passed to the chat template as `enable_thinking`. */
   enableThinking?: boolean;
+  /** When true, the worker sends one user turn that starts with the system text. */
+  foldSystemIntoUser?: boolean;
 }
 
 export interface BrowserModelConfig {
@@ -192,6 +194,11 @@ export interface BrowserModelConfig {
   /** Minimum `navigator.deviceMemory` (GB) to try single-thread WASM. */
   wasmMinMemoryGb?: number;
   generation?: GenerationConfig;
+  /**
+   * Fold the system prompt into the first user turn before generation.
+   * Keep this aligned with `trainer.foldSystemIntoUser`.
+   */
+  foldSystemIntoUser?: boolean;
   /** Same-origin ONNX Runtime files. Omit to let Transformers.js use its default CDN. */
   wasmPaths?: { mjs: string; wasm: string };
 }

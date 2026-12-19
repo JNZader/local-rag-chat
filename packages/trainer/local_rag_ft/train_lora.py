@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from local_rag_ft.chat import apply_chat_template_with_messages, assistant_loss_error, assistant_only_loss_supported
 from local_rag_ft.config import Project
 
 
@@ -86,18 +87,38 @@ def _preferred_dtype():
     return torch.float32
 
 
-def fit_rows(rows: list[dict[str, Any]], tokenizer: Any, max_len: int) -> list[dict[str, Any]]:
+def fit_rows(
+    rows: list[dict[str, Any]],
+    tokenizer: Any,
+    max_len: int,
+    *,
+    enable_thinking: bool = False,
+    fold_system: bool = False,
+) -> list[dict[str, Any]]:
     kept: list[dict[str, Any]] = []
     skipped = 0
     for row in rows:
         messages = row["messages"]
         try:
-            encoded = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=False)
+            encoded, stored = apply_chat_template_with_messages(
+                tokenizer,
+                messages,
+                tokenize=True,
+                add_generation_prompt=False,
+                enable_thinking=enable_thinking,
+                fold_system=fold_system,
+            )
         except TypeError:
-            encoded = tokenizer.apply_chat_template(messages, tokenize=True)
+            encoded, stored = apply_chat_template_with_messages(
+                tokenizer,
+                messages,
+                tokenize=True,
+                enable_thinking=enable_thinking,
+                fold_system=fold_system,
+            )
         ids = _extract_token_ids(encoded)
         if len(ids) <= max_len:
-            kept.append({"messages": messages})
+            kept.append({"messages": stored})
         else:
             skipped += 1
     print(f"examples within {max_len} tokens: {len(kept)} (skipped {skipped})")
@@ -106,7 +127,7 @@ def fit_rows(rows: list[dict[str, Any]], tokenizer: Any, max_len: int) -> list[d
     return kept
 
 
-def _sft_config(output_dir: str, lora: dict[str, Any], seed: int):
+def _sft_config(output_dir: str, lora: dict[str, Any], seed: int, *, assistant_only_loss: bool = True):
     from trl import SFTConfig
 
     use_bf16, use_fp16 = _detect_precision()
@@ -126,12 +147,20 @@ def _sft_config(output_dir: str, lora: dict[str, Any], seed: int):
         "gradient_checkpointing": True,
     }
     length = lora["maxSeqLength"]
-    attempts = (
-        {"max_length": length, "assistant_only_loss": True},
-        {"max_seq_length": length, "assistant_only_loss": True},
-        {"max_length": length, "completion_only_loss": True},
-        {"max_seq_length": length, "completion_only_loss": True},
-    )
+    if assistant_only_loss:
+        attempts = (
+            {"max_length": length, "assistant_only_loss": True},
+            {"max_seq_length": length, "assistant_only_loss": True},
+            {"max_length": length, "completion_only_loss": True},
+            {"max_seq_length": length, "completion_only_loss": True},
+        )
+    else:
+        attempts = (
+            {"max_length": length, "assistant_only_loss": False},
+            {"max_seq_length": length, "assistant_only_loss": False},
+            {"max_length": length},
+            {"max_seq_length": length},
+        )
     for extra in attempts:
         try:
             return SFTConfig(**common, **extra)
@@ -161,6 +190,21 @@ def _trainer(model, tokenizer, dataset, config, peft_config):
         )
 
 
+def _train_with_loss_fallback(model, tokenizer, dataset, config, peft_config, lora, seed, output_dir):
+    try:
+        trainer = _trainer(model, tokenizer, dataset, config, peft_config)
+        trainer.train()
+        return trainer
+    except Exception as exc:  # noqa: BLE001 - retry without assistant-only masking
+        if not assistant_loss_error(exc):
+            raise
+        print(f"assistant_only_loss unavailable ({exc}); training on the full sequence")
+        fallback = _sft_config(output_dir, lora, seed, assistant_only_loss=False)
+        trainer = _trainer(model, tokenizer, dataset, fallback, peft_config)
+        trainer.train()
+        return trainer
+
+
 def _train_trl(project: Project, kept: list[dict[str, Any]], out: Path) -> None:
     import torch
     from datasets import Dataset
@@ -180,9 +224,13 @@ def _train_trl(project: Project, kept: list[dict[str, Any]], out: Path) -> None:
         task_type="CAUSAL_LM",
         target_modules=lora["targetModules"],
     )
-    config = _sft_config(str(out / "checkpoints"), lora, project.seed)
-    trainer = _trainer(model, tokenizer, Dataset.from_list(kept), config, peft_config)
-    trainer.train()
+    assistant_only = assistant_only_loss_supported(tokenizer)
+    if not assistant_only:
+        print("chat template has no assistant-only loss markers; training on the full sequence")
+    config = _sft_config(str(out / "checkpoints"), lora, project.seed, assistant_only_loss=assistant_only)
+    trainer = _train_with_loss_fallback(
+        model, tokenizer, Dataset.from_list(kept), config, peft_config, lora, project.seed, str(out / "checkpoints")
+    )
     merged = trainer.model.merge_and_unload()
     merged.save_pretrained(out)
     tokenizer.save_pretrained(out)
@@ -208,9 +256,13 @@ def _train_unsloth(fast: Any, project: Project, kept: list[dict[str, Any]], out:
         target_modules=lora["targetModules"],
         use_gradient_checkpointing="unsloth",
     )
-    config = _sft_config(str(out / "checkpoints"), lora, project.seed)
-    trainer = _trainer(model, tokenizer, Dataset.from_list(kept), config, None)
-    trainer.train()
+    assistant_only = assistant_only_loss_supported(tokenizer)
+    if not assistant_only:
+        print("chat template has no assistant-only loss markers; training on the full sequence")
+    config = _sft_config(str(out / "checkpoints"), lora, project.seed, assistant_only_loss=assistant_only)
+    _train_with_loss_fallback(
+        model, tokenizer, Dataset.from_list(kept), config, None, lora, project.seed, str(out / "checkpoints")
+    )
     model.save_pretrained_merged(str(out), tokenizer, save_method="merged_16bit")
 
 
@@ -254,7 +306,13 @@ def train(
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(project.base_model)
-    kept = fit_rows(read_rows(train_path or project.train_path), tokenizer, project.lora["maxSeqLength"])
+    kept = fit_rows(
+        read_rows(train_path or project.train_path),
+        tokenizer,
+        project.lora["maxSeqLength"],
+        enable_thinking=bool(project.generation.get("enableThinking")),
+        fold_system=project.fold_system_into_user,
+    )
     if fast is None:
         _train_trl(project, kept, target)
     else:
@@ -272,7 +330,14 @@ def train(
                 tmp_merged = eval_tmp_root / ckpt.name
                 tmp_merged.mkdir(parents=True, exist_ok=True)
                 _merge_adapter_checkpoint(project.base_model, ckpt, tmp_merged)
-                return run_eval(project, generate=hf_generator(tmp_merged, project.generation))
+                return run_eval(
+                    project,
+                    generate=hf_generator(
+                        tmp_merged,
+                        project.generation,
+                        fold_system=project.fold_system_into_user,
+                    ),
+                )
 
             try:
                 selection = select_best_checkpoint(

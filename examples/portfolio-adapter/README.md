@@ -8,6 +8,9 @@ A complete consumer configuration for a personal portfolio site with Spanish and
 | `eval-questions.json` | twelve fixed questions (six answers, five refusals, one greeting) in the generic schema |
 | `small-model.json` | the staged small model: base `LiquidAI/LFM2.5-350M`, export backend `lfm-onnx-export`, not yet published |
 | `corpus.sample.json` | twelve sample chunks for smoke tests; a real consumer generates `corpus.json` from its own content |
+| `models/` | five local-GPU comparison presets (`optimum` export, architecture-specific LoRA targets) |
+| `LOCAL_GPU.md` | manual CUDA runbook for those presets |
+| `run-local-gpu.sh` | helper that dumps the portfolio corpus and runs one preset end to end |
 
 ## Mapping
 
@@ -66,6 +69,7 @@ A complete consumer configuration for a personal portfolio site with Spanish and
      | local-rag-bridge prepare --config rag-chat.config.json --corpus corpus.sample.json
    ```
 
-6. **Retrain from CI.** Call `retrain-reusable.yml` from a workflow in your repository, with `corpus_command`, `hf_repo` and the `HF_TOKEN` secret.
+6. **Retrain from CI.** Call `retrain-reusable.yml` from a workflow in your repository, with `corpus_command`, `hf_repo` and the `HF_TOKEN` secret. The default `python_extras` include `optimum`.
+7. **Compare other base models on a local GPU.** Follow [LOCAL_GPU.md](LOCAL_GPU.md) and the presets under `models/`.
 
 The `portfolio-adapter` tests in `packages/trainer/tests/test_example_adapter.py` run these files through the real bridge.

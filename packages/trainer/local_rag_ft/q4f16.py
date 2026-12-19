@@ -17,10 +17,13 @@ class ContractError(ValueError):
     """The ONNX graph is not a transformers.js decoder with the expected cache."""
 
 
+ATTENTION_LAYER_TYPES = frozenset({"full_attention", "sliding_attention"})
+
+
 def cache_input_names(layer_types: list[str]) -> list[str]:
     names: list[str] = []
     for index, kind in enumerate(layer_types):
-        if kind == "full_attention":
+        if kind in ATTENTION_LAYER_TYPES:
             names.append(f"past_key_values.{index}.key")
             names.append(f"past_key_values.{index}.value")
         elif kind == "conv":
@@ -33,7 +36,7 @@ def cache_input_names(layer_types: list[str]) -> list[str]:
 def cache_output_names(layer_types: list[str]) -> list[str]:
     names: list[str] = []
     for index, kind in enumerate(layer_types):
-        if kind == "full_attention":
+        if kind in ATTENTION_LAYER_TYPES:
             names.append(f"present.{index}.key")
             names.append(f"present.{index}.value")
         elif kind == "conv":

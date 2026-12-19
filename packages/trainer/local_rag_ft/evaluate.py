@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from local_rag_ft.bridge import Bridge
+from local_rag_ft.chat import apply_chat_template
 from local_rag_ft.config import PREPARED_FILE, Project
 from local_rag_ft.corpus import load_corpus
 from local_rag_ft.gate import invented_count, refusals_broken, useful_count
@@ -101,7 +102,12 @@ def previous_corpus(repo: str, revision: str) -> list[dict[str, Any]] | None:
     return chunks if isinstance(chunks, list) else None
 
 
-def hf_generator(merged: Path, generation: dict[str, Any]) -> Generate:
+def hf_generator(
+    merged: Path,
+    generation: dict[str, Any],
+    *,
+    fold_system: bool = False,
+) -> Generate:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     from local_rag_ft.train_lora import _preferred_dtype
@@ -109,24 +115,22 @@ def hf_generator(merged: Path, generation: dict[str, Any]) -> Generate:
     tokenizer = AutoTokenizer.from_pretrained(merged)
     model = AutoModelForCausalLM.from_pretrained(merged, torch_dtype=_preferred_dtype(), device_map="auto")
     model.eval()
+    enable_thinking = bool(generation.get("enableThinking", False))
 
     def generate(system: str, question: str) -> str:
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": question},
         ]
-        try:
-            encoded = tokenizer.apply_chat_template(
-                messages,
-                add_generation_prompt=True,
-                return_tensors="pt",
-                return_dict=True,
-                enable_thinking=False,
-            )
-        except TypeError:
-            encoded = tokenizer.apply_chat_template(
-                messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
-            )
+        encoded = apply_chat_template(
+            tokenizer,
+            messages,
+            add_generation_prompt=True,
+            return_tensors="pt",
+            return_dict=True,
+            enable_thinking=enable_thinking,
+            fold_system=fold_system,
+        )
         encoded = {key: value.to(model.device) for key, value in encoded.items()}
         prompt_len = encoded["input_ids"].shape[-1]
         output = model.generate(
@@ -208,7 +212,11 @@ def run_eval(
     by_id = {str(item["id"]): item for item in prepared}
     needs_model = any(by_id[question["id"]]["kind"] == "generate" for question in questions)
     if needs_model and generate is None:
-        generate = hf_generator(merged or project.merged_dir, project.generation)
+        generate = hf_generator(
+            merged or project.merged_dir,
+            project.generation,
+            fold_system=project.fold_system_into_user,
+        )
     rubric = Rubric.from_project(project)
     fixed_items: list[dict[str, Any]] = []
     auto_items: list[dict[str, Any]] = []

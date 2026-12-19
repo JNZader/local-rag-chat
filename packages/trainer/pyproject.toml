@@ -16,10 +16,13 @@ test = [
   "pytest>=8.3",
   "onnx>=1.17",
   "numpy>=2.1",
+  "onnxruntime>=1.30",
+  "onnx-ir>=1.0",
+  "ml_dtypes",
 ]
 train = [
   "torch>=2.7",
-  "transformers>=4.46",
+  "transformers>=4.57,<4.58",
   "peft>=0.13",
   "trl>=0.12",
   "datasets>=3.0",
@@ -31,11 +34,17 @@ publish = [
 export = [
   "onnx>=1.17",
   "onnxruntime>=1.30",
+  "onnx-ir>=1.0",
+  "ml_dtypes",
 ]
 optimum = [
   "onnx>=1.17",
-  "optimum[onnxruntime]>=1.23",
+  "optimum[onnxruntime]>=2.1",
+  "optimum-onnx[onnxruntime]>=0.1.0",
   "onnxruntime>=1.30",
+  "onnx-ir>=1.0",
+  "ml_dtypes",
+  "transformers>=4.57,<4.58",
 ]
 
 [tool.uv.sources]

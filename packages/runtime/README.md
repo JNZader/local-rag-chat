@@ -3,6 +3,14 @@
 Retrieval, grounded prompt building, link filtering and in-browser inference for small local RAG chat models. ESM only, tested with Vitest.
 
 ```bash
+npm install @local-rag-chat/runtime
+```
+
+`react`, `@huggingface/transformers` and `onnxruntime-web` are optional peer dependencies. Pure TypeScript or Node consumers need none of them.
+
+From a clone of the repository:
+
+```bash
 npm install
 npm run typecheck   # tsc --noEmit
 npm run build       # tsc to dist/, marks the CLI entries executable
