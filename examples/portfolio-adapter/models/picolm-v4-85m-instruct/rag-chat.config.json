@@ -153,6 +153,7 @@
       "q4": "~110 MB"
     },
     "wasmMinMemoryGb": 8,
+    "foldSystemIntoUser": true,
     "generation": {
       "maxNewTokens": 320,
       "temperature": 0.2,

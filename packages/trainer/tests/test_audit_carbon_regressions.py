@@ -255,6 +255,13 @@ def test_low4_and_low10_workflow_and_readme_hygiene():
     assert 'node "%s/packages/runtime/dist/cli/bridge.js"' in wf
     assert "train publish export optimum" in wf
 
+    publish = (repo_root / ".github" / "workflows" / "publish-runtime.yml").read_text(encoding="utf-8")
+    assert publish.index("npm run build") < publish.index("npm test")
+    assert "npm install -g npm@latest" in publish
+    assert "runtime-v" in publish
+    package = (repo_root / "packages" / "runtime" / "package.json").read_text(encoding="utf-8")
+    assert '"prepublishOnly": "npm run typecheck && npm run build && npm test"' in package
+
 
 def test_low9_train_lora_cleans_up_eval_tmp_in_finally(tmp_path, monkeypatch, project):
     import local_rag_ft.train_lora as tl

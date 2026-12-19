@@ -88,6 +88,11 @@ def test_preset_loads_and_matches_architecture(slug: str) -> None:
     raw = json.loads((MODELS / slug / "rag-chat.config.json").read_text(encoding="utf-8"))
     assert raw["trainer"]["lora"]["targetModules"] == LORA_TARGETS
     assert raw["trainer"]["publish"]["license"]["id"] == expected["license"]
+    browser_fold = bool((raw.get("browser") or {}).get("foldSystemIntoUser"))
+    trainer_fold = bool((raw.get("trainer") or {}).get("foldSystemIntoUser"))
+    assert browser_fold is expected["fold"]
+    assert trainer_fold is expected["fold"]
+    assert browser_fold is trainer_fold
 
 
 def test_preset_hf_repos_are_distinct() -> None:

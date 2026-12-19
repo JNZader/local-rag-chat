@@ -34,15 +34,15 @@ def _rejects_system_role(exc: BaseException) -> bool:
     return "system" in text and any(token in text for token in ("role", "not supported", "alternate", "unexpected"))
 
 
-def apply_chat_template(
+def apply_chat_template_with_messages(
     tokenizer: Any,
     messages: list[dict[str, Any]],
     *,
     enable_thinking: bool = False,
     fold_system: bool = False,
     **kwargs: Any,
-) -> Any:
-    """Apply the tokenizer chat template with Qwen3/Gemma/PicoLM fallbacks."""
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Apply the chat template and return the messages that were actually encoded."""
     prepared = fold_system_into_user(messages) if fold_system else [dict(message) for message in messages]
     variants = [prepared]
     if not fold_system:
@@ -54,7 +54,7 @@ def apply_chat_template(
     for index, candidate in enumerate(variants):
         for extra in ({**kwargs, "enable_thinking": enable_thinking}, dict(kwargs)):
             try:
-                return tokenizer.apply_chat_template(candidate, **extra)
+                return tokenizer.apply_chat_template(candidate, **extra), candidate
             except TypeError as exc:
                 last_error = exc
                 continue
@@ -65,6 +65,25 @@ def apply_chat_template(
                 raise
     assert last_error is not None
     raise last_error
+
+
+def apply_chat_template(
+    tokenizer: Any,
+    messages: list[dict[str, Any]],
+    *,
+    enable_thinking: bool = False,
+    fold_system: bool = False,
+    **kwargs: Any,
+) -> Any:
+    """Apply the tokenizer chat template with Qwen3/Gemma/PicoLM fallbacks."""
+    encoded, _used = apply_chat_template_with_messages(
+        tokenizer,
+        messages,
+        enable_thinking=enable_thinking,
+        fold_system=fold_system,
+        **kwargs,
+    )
+    return encoded
 
 
 def chat_template_text(tokenizer: Any) -> str:
@@ -100,4 +119,6 @@ def assistant_only_loss_supported(tokenizer: Any) -> bool:
 
 def assistant_loss_error(exc: BaseException) -> bool:
     text = str(exc).lower()
-    return "assistant_only_loss" in text or "generation" in text or "training-compatible" in text
+    if "assistant_only_loss" in text or "training-compatible" in text:
+        return True
+    return "{% generation %}" in text or "generation markers" in text or "{%- generation %}" in text

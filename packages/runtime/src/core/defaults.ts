@@ -77,6 +77,7 @@ export const DEFAULT_GENERATION = {
   topK: 50,
   repetitionPenalty: 1.1,
   enableThinking: false,
+  foldSystemIntoUser: false,
 } as const;
 
 export const DEFAULT_DOWNLOAD_LABELS = { q4f16: 'download', q4: 'download' } as const;

@@ -2,13 +2,33 @@
 # Run one portfolio comparison preset on a local Linux CUDA machine.
 # Usage:
 #   PORTFOLIO_2025=/path/to/portfolio-2025 ./run-local-gpu.sh qwen2.5-0.5b-instruct
+#   PUBLISH=1 HF_TOKEN=... ./run-local-gpu.sh qwen3-0.6b --publish
 # Presets: qwen2.5-0.5b-instruct qwen3-0.6b gemma-3-270m-it
 #          smollm2-135m-instruct picolm-v4-85m-instruct
 set -euo pipefail
 
-PRESET="${1:-}"
+PUBLISH="${PUBLISH:-0}"
+PRESET=""
+for arg in "$@"; do
+  case "$arg" in
+    --publish) PUBLISH=1 ;;
+    --help|-h)
+      echo "usage: $0 <preset> [--publish]" >&2
+      exit 0
+      ;;
+    *)
+      if [[ -z "$PRESET" ]]; then
+        PRESET="$arg"
+      else
+        echo "unexpected argument: $arg" >&2
+        exit 2
+      fi
+      ;;
+  esac
+done
+
 if [[ -z "$PRESET" ]]; then
-  echo "usage: $0 <preset>" >&2
+  echo "usage: $0 <preset> [--publish]" >&2
   exit 2
 fi
 
@@ -29,7 +49,7 @@ mkdir -p "$WORKDIR"
 if [[ ! -s "$CORPUS" ]]; then
   if [[ -z "$PORTFOLIO_2025" ]]; then
     echo "corpus.json is missing. Dump it from portfolio-2025 first:" >&2
-    echo "  (cd /path/to/portfolio-2025 && npm ci && uv run --directory ml python -m portfolio_ft.corpus)" >&2
+    echo "  (cd /path/to/portfolio-2025 && npm ci && uv sync --directory ml --extra test && uv run --directory ml python -m portfolio_ft.corpus)" >&2
     echo "  cp /path/to/portfolio-2025/ml/data/corpus.json $ROOT/corpus.json" >&2
     exit 1
   fi
@@ -48,7 +68,8 @@ if [[ ! -f "$RUNTIME/dist/cli/bridge.js" ]]; then
   (cd "$RUNTIME" && npm ci && npm run build)
 fi
 
-export LOCAL_RAG_BRIDGE="node $RUNTIME/dist/cli/bridge.js"
+export LOCAL_RAG_BRIDGE
+LOCAL_RAG_BRIDGE="node $(printf '%q' "$RUNTIME/dist/cli/bridge.js")"
 cd "$TRAINER"
 uv sync --frozen --extra train --extra publish --extra export --extra optimum
 
@@ -60,7 +81,11 @@ COMMON=(
   --workdir "$WORKDIR"
 )
 
-BASE_MODEL="$(python3 -c "import json; print(json.load(open('$PRESET_DIR/small-model.json'))['baseModel'])")"
+BASE_MODEL="$(python3 - "$PRESET_DIR/small-model.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["baseModel"])
+PY
+)"
 BASE_DIR="$WORKDIR/base-model"
 
 uv run --no-sync local-rag-ft dataset "${COMMON[@]}"
@@ -80,8 +105,12 @@ uv run --no-sync local-rag-ft eval-diff "$WORKDIR/eval-baseline.json" "$WORKDIR/
 uv run --no-sync local-rag-ft benchmark "${COMMON[@]}" --baseline-preset base
 uv run --no-sync local-rag-ft gate "${COMMON[@]}"
 uv run --no-sync local-rag-ft export-onnx "${COMMON[@]}"
-if [[ -n "${HF_TOKEN:-}" ]]; then
+if [[ "$PUBLISH" == "1" ]]; then
+  if [[ -z "${HF_TOKEN:-}" ]]; then
+    echo "publish requested but HF_TOKEN is not set" >&2
+    exit 1
+  fi
   uv run --no-sync local-rag-ft publish "${COMMON[@]}"
 else
-  echo "skipping publish: HF_TOKEN is not set"
+  echo "skipping publish: pass --publish or PUBLISH=1 to upload after a passing gate"
 fi

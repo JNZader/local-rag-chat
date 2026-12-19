@@ -95,7 +95,10 @@ def test_assistant_only_loss_unsupported_without_markers_or_trl():
 def test_assistant_loss_error_matches_trl_messages():
     assert assistant_loss_error(ValueError("The chat template is not training-compatible"))
     assert assistant_loss_error(ValueError("missing {% generation %} markers"))
+    assert assistant_loss_error(ValueError("missing generation markers"))
     assert not assistant_loss_error(RuntimeError("CUDA out of memory"))
+    assert not assistant_loss_error(RuntimeError("text-generation failed during export"))
+    assert not assistant_loss_error(RuntimeError("add_generation_prompt is invalid"))
 
 
 def test_sft_config_can_disable_assistant_only_loss(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,3 +130,15 @@ def test_fit_rows_uses_the_compat_chat_helper():
     rows = [{"messages": MESSAGES}]
     kept = fit_rows(rows, Tokenizer(), max_len=8, enable_thinking=False, fold_system=True)
     assert kept[0]["messages"][0]["role"] == "user"
+
+
+def test_fit_rows_stores_fallback_folded_messages():
+    class Tokenizer:
+        def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=False, enable_thinking=False):
+            if any(item["role"] == "system" for item in messages):
+                raise ValueError("system role is not supported")
+            return [1, 2, 3]
+
+    kept = fit_rows([{"messages": MESSAGES}], Tokenizer(), max_len=8, fold_system=False)
+    assert [item["role"] for item in kept[0]["messages"]] == ["user", "assistant"]
+    assert kept[0]["messages"][0]["content"].startswith("Answer only from SOURCES.")

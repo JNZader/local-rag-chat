@@ -159,6 +159,24 @@ export function parseChatConfig(value: unknown): ChatConfig {
     if (links.allowedPaths !== undefined) stringArray(links.allowedPaths, 'links.allowedPaths');
   }
 
+  const browser = value.browser;
+  if (browser !== undefined) {
+    if (!isRecord(browser)) throw new ConfigError('browser must be an object');
+    if (browser.foldSystemIntoUser !== undefined && typeof browser.foldSystemIntoUser !== 'boolean') {
+      throw new ConfigError('browser.foldSystemIntoUser must be a boolean');
+    }
+    const generation = browser.generation;
+    if (generation !== undefined) {
+      if (!isRecord(generation)) throw new ConfigError('browser.generation must be an object');
+      if (generation.enableThinking !== undefined && typeof generation.enableThinking !== 'boolean') {
+        throw new ConfigError('browser.generation.enableThinking must be a boolean');
+      }
+      if (generation.foldSystemIntoUser !== undefined && typeof generation.foldSystemIntoUser !== 'boolean') {
+        throw new ConfigError('browser.generation.foldSystemIntoUser must be a boolean');
+      }
+    }
+  }
+
   return value as unknown as ChatConfig;
 }
 
@@ -189,7 +207,14 @@ export function promptRules(config: ChatConfig) {
 }
 
 export function generationConfig(config: ChatConfig) {
-  return { ...DEFAULT_GENERATION, ...(config.browser?.generation ?? {}) };
+  return {
+    ...DEFAULT_GENERATION,
+    ...(config.browser?.generation ?? {}),
+    foldSystemIntoUser:
+      config.browser?.foldSystemIntoUser ??
+      config.browser?.generation?.foldSystemIntoUser ??
+      DEFAULT_GENERATION.foldSystemIntoUser,
+  };
 }
 
 /** Coerces any locale string to a supported one, falling back to the default. */

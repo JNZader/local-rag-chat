@@ -2,16 +2,18 @@ name: Publish runtime
 
 # Publishes @local-rag-chat/runtime to npm. This workflow does not run on
 # pull requests or on pushes to main. Trigger it by pushing a tag such as
-# runtime-v0.1.0, or from the Actions UI with workflow_dispatch.
+# runtime-v0.1.0. workflow_dispatch is accepted only when the selected ref is
+# already a matching runtime-v* tag.
 #
 # Authentication (either path is enough):
 #   1. NPM_TOKEN — classic granular token with publish rights, stored as a
 #      repository secret. Used when the secret is present.
 #   2. OIDC trusted publishing — configure the npm package to trust this
-#      repository and workflow. Requires id-token: write. No long-lived
-#      token is needed when trusted publishing is set up.
+#      repository and workflow. Requires id-token: write and npm >= 11.5.1.
+#      Node 22 ships npm 10.x, so this workflow upgrades npm first.
 #
 # Provenance is always requested (`npm publish --provenance --access public`).
+# A prerelease version (for example 0.1.1-rc.1) is published with `--tag next`.
 
 on:
   push:
@@ -29,7 +31,7 @@ permissions:
 
 jobs:
   publish:
-    name: typecheck, test, build, publish
+    name: typecheck, build, test, publish
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -44,18 +46,56 @@ jobs:
           cache-dependency-path: packages/runtime/package-lock.json
           registry-url: "https://registry.npmjs.org"
 
+      - name: Upgrade npm for OIDC trusted publishing
+        working-directory: .
+        run: npm install -g npm@latest
+
+      - name: Check tag, version and publish ref
+        working-directory: .
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/runtime/package.json').version")"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF_TYPE" != "tag" ]; then
+            echo "workflow_dispatch must run from a runtime-v* tag, not $REF" >&2
+            exit 1
+          fi
+          case "$REF_NAME" in
+            runtime-v*) tag_version="${REF_NAME#runtime-v}" ;;
+            *)
+              echo "ref $REF_NAME is not a runtime-v* tag" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$tag_version" != "$version" ]; then
+            echo "tag $REF_NAME does not match packages/runtime version $version" >&2
+            exit 1
+          fi
+          echo "publishing @local-rag-chat/runtime@$version from $REF_NAME"
+
       - run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
-
       - name: Build
         run: npm run build
+
+      - name: Test
+        run: npm test
 
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          extra=()
+          case "$version" in
+            *-*) extra+=(--tag next) ;;
+          esac
+          npm publish --provenance --access public "${extra[@]}"

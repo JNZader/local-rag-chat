@@ -95,13 +95,13 @@ export function createWorkerController(
       streamer,
     };
     if (doSample) generateOptions.temperature = params.temperature;
-    const output = await active(
-      [
-        { role: 'system', content: system },
-        { role: 'user', content: question },
-      ],
-      generateOptions
-    );
+    const messages = params.foldSystemIntoUser
+      ? [{ role: 'user' as const, content: system.trim() ? `${system.trim()}\n\n${question}` : question }]
+      : [
+          { role: 'system' as const, content: system },
+          { role: 'user' as const, content: question },
+        ];
+    const output = await active(messages, generateOptions);
     const text = extractAssistantText(output) || streamed.trim();
     if (!text) throw new Error('empty local answer');
     post({ type: 'done', ...(requestId !== undefined ? { requestId } : {}), text });

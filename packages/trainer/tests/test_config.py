@@ -43,6 +43,8 @@ def test_missing_or_invalid_files_raise_config_error(workspace):
         ({"trainer": {"gate": {"minUsefulRatio": 2}}}, "minUsefulRatio"),
         ({"trainer": {"gate": {"minUseful": -1}}}, "minUseful"),
         ({"trainer": []}, "'trainer'"),
+        ({"trainer": {"foldSystemIntoUser": "false"}}, "foldSystemIntoUser"),
+        ({"browser": {"generation": {"enableThinking": "false"}}}, "enableThinking"),
     ],
 )
 def test_config_validation(workspace, patch, message):

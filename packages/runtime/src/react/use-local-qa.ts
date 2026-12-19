@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { generationConfig } from '../core/config.js';
 import { DEFAULT_DOWNLOAD_LABELS } from '../core/defaults.js';
 import type { Retriever } from '../core/retrieve.js';
 import type { ChatConfig, PathParser, QaChunk, SourceRef } from '../core/types.js';
@@ -90,7 +91,7 @@ export function useLocalQa(config: UseLocalQaConfig) {
         : current.model;
       const options: EngineOptions = {
         model: effectiveModel,
-        generation: current.chat.browser?.generation,
+        generation: generationConfig(current.chat),
         wasmPaths: current.wasmPaths ?? current.chat.browser?.wasmPaths,
         createWorker: current.createWorker,
       };

@@ -20,4 +20,5 @@ export interface WorkerGeneration {
   topK: number;
   repetitionPenalty: number;
   enableThinking: boolean;
+  foldSystemIntoUser?: boolean;
 }

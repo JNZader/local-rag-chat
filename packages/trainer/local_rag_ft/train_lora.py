@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from local_rag_ft.chat import apply_chat_template, assistant_loss_error, assistant_only_loss_supported
+from local_rag_ft.chat import apply_chat_template_with_messages, assistant_loss_error, assistant_only_loss_supported
 from local_rag_ft.config import Project
 
 
@@ -100,7 +100,7 @@ def fit_rows(
     for row in rows:
         messages = row["messages"]
         try:
-            encoded = apply_chat_template(
+            encoded, stored = apply_chat_template_with_messages(
                 tokenizer,
                 messages,
                 tokenize=True,
@@ -109,7 +109,7 @@ def fit_rows(
                 fold_system=fold_system,
             )
         except TypeError:
-            encoded = apply_chat_template(
+            encoded, stored = apply_chat_template_with_messages(
                 tokenizer,
                 messages,
                 tokenize=True,
@@ -117,11 +117,6 @@ def fit_rows(
                 fold_system=fold_system,
             )
         ids = _extract_token_ids(encoded)
-        stored = messages
-        if fold_system:
-            from local_rag_ft.chat import fold_system_into_user
-
-            stored = fold_system_into_user(messages)
         if len(ids) <= max_len:
             kept.append({"messages": stored})
         else:

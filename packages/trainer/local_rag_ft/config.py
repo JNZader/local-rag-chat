@@ -73,6 +73,13 @@ class ConfigError(ValueError):
     """A consumer file is missing or malformed."""
 
 
+def parse_strict_bool(value: Any, label: str) -> bool:
+    """Accept only real booleans. Strings such as ``\"false\"`` are rejected."""
+    if isinstance(value, bool):
+        return value
+    raise ConfigError(f"{label} must be a boolean, got {value!r}")
+
+
 def read_json(path: Path, label: str) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -210,12 +217,20 @@ class Project:
             }
         )
         merged.update(self.trainer.get("evalGeneration") or {})
-        merged["enableThinking"] = bool(merged.get("enableThinking", False))
+        merged["enableThinking"] = parse_strict_bool(
+            merged.get("enableThinking", False),
+            "enableThinking",
+        )
         return merged
 
     @property
     def fold_system_into_user(self) -> bool:
-        return bool(self.trainer.get("foldSystemIntoUser"))
+        if "foldSystemIntoUser" in self.trainer:
+            return parse_strict_bool(self.trainer.get("foldSystemIntoUser"), "trainer.foldSystemIntoUser")
+        browser = self.config.get("browser") or {}
+        if isinstance(browser, dict) and "foldSystemIntoUser" in browser:
+            return parse_strict_bool(browser.get("foldSystemIntoUser"), "browser.foldSystemIntoUser")
+        return False
 
     @property
     def export_settings(self) -> dict[str, Any]:
@@ -330,3 +345,17 @@ def validate_config(config: Any) -> None:
         isinstance(grounding, bool) or not (isinstance(grounding, (int, float)) and 0 <= grounding <= 1)
     ):
         raise ConfigError("trainer.gate.minCitationGroundingRate must be between 0 and 1")
+    if trainer and "foldSystemIntoUser" in trainer:
+        parse_strict_bool(trainer.get("foldSystemIntoUser"), "trainer.foldSystemIntoUser")
+    browser = config.get("browser")
+    if isinstance(browser, dict):
+        if "foldSystemIntoUser" in browser:
+            parse_strict_bool(browser.get("foldSystemIntoUser"), "browser.foldSystemIntoUser")
+        generation = browser.get("generation")
+        if isinstance(generation, dict) and "enableThinking" in generation:
+            parse_strict_bool(generation.get("enableThinking"), "browser.generation.enableThinking")
+        if isinstance(generation, dict) and "foldSystemIntoUser" in generation:
+            parse_strict_bool(generation.get("foldSystemIntoUser"), "browser.generation.foldSystemIntoUser")
+    eval_generation = (trainer or {}).get("evalGeneration") if isinstance(trainer, dict) else None
+    if isinstance(eval_generation, dict) and "enableThinking" in eval_generation:
+        parse_strict_bool(eval_generation.get("enableThinking"), "trainer.evalGeneration.enableThinking")
